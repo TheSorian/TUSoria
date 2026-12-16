@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { Info } from 'lucide-react';
 import { SORIA_LINES } from '../data/soriaLines';
 import { SORIA_ALL_STOPS } from '../data/soriaLinesData';
 import { CAMARETAS_TIMETABLE } from '../data/camaretasSchedule';
@@ -62,8 +63,8 @@ export default function LinesView({ onSelectStop }) {
             </span>
           </div>
           <div>
-            <span className="label" style={{ display: 'block', marginBottom: 2 }}>Horarios Oficiales</span>
-            <span className="text-xs text-secondary fw-600">Matriz oficial completa abajo 👇</span>
+            <span className="label" style={{ display: 'block', marginBottom: 2 }}>Horarios de referencia</span>
+            <span className="text-xs text-secondary fw-600">Consulta la matriz y su aviso de vigencia abajo 👇</span>
           </div>
         </div>
       </div>
@@ -121,6 +122,14 @@ export default function LinesView({ onSelectStop }) {
       {/* Tab 2: Scheduled Timetable */}
       {currentTab === 'schedule' && (
         <div className="space-y">
+          {!isLcLine && (
+            <aside className="schedule-freshness-notice" role="note">
+              <Info size={17} aria-hidden="true" />
+              <span>
+                La matriz de la aplicación cita marzo de 2025 y aún no se ha reconciliado con el folleto de septiembre de 2025 enlazado por Avanza. Verifica los horarios en la <a href="https://soria.avanzagrupo.com/todas-las-lineas" target="_blank" rel="noopener noreferrer">página oficial</a> antes de viajar.
+              </span>
+            </aside>
+          )}
           {isLcLine ? (
             <div className="space-y">
               
@@ -221,7 +230,7 @@ export default function LinesView({ onSelectStop }) {
               <div className="card space-y">
                 <div>
                   <label className="label text-xs mb-1" style={{ display: 'block', color: 'var(--text-primary)', fontWeight: 700 }}>
-                    🚏 Selecciona la parada para ver su horario oficial:
+                    🚏 Selecciona la parada para ver el horario de referencia:
                   </label>
                   {fullSched?.stops && (
                     <select

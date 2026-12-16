@@ -1,4 +1,4 @@
-import { SERVICE_ALERTS } from '../data/provisionalStops';
+import { getActiveServiceAlerts } from '../utils/serviceAlerts';
 import { SORIA_ALL_STOPS } from '../data/soriaLinesData';
 import { AVANZA_FULL_SCHEDULES } from '../data/avanzaSchedules';
 import { findMatchingStopInSchedule } from '../utils/stopMatcher';
@@ -268,7 +268,7 @@ export async function fetchStopETAs(stopId, options = {}) {
                
                break; 
             }
-          } catch (_err) {
+          } catch {
              console.warn(`[TUSoria API] Progressive anchor ${prevStopId} failed, trying next...`);
           }
         }
@@ -329,21 +329,32 @@ export async function fetchLineGeometry(lineId) {
 /**
  * Fetch active service alerts
  */
+export async function fetchServiceAlertsData({ signal } = {}) {
+  const response = await fetch(`${getApiBaseUrl()}/api/alerts`, {
+    cache: 'default',
+    signal
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.error || `No se pudieron cargar los avisos (${response.status}).`);
+  if (!Array.isArray(data.alerts)) throw new Error('La respuesta de avisos no tiene un formato válido.');
+
+  return {
+    alerts: getActiveServiceAlerts(data.alerts),
+    updatedAt: typeof data.updatedAt === 'string' ? data.updatedAt : null,
+    warning: typeof data.warning === 'string' ? data.warning : ''
+  };
+}
+
 export async function fetchServiceAlerts() {
-  return SERVICE_ALERTS;
+  const data = await fetchServiceAlertsData();
+  return data.alerts;
 }
 
 export function isLineActiveToday(lineCode, date = new Date()) {
   const day = date.getDay();
-  if (lineCode === 'C') {
-    return day === 0;
-  }
-  if (['L1', 'L2', 'L3', 'L4'].includes(lineCode)) {
-    return day !== 0;
-  }
-  if (lineCode === 'L4E' || lineCode === 'EX') {
-    return day >= 1 && day <= 5;
-  }
+  if (lineCode === 'C') return day === 0;
+  if (lineCode === 'L1' || lineCode === 'L2' || lineCode === 'EX') return day >= 1 && day <= 6;
+  if (lineCode === 'L3' || lineCode === 'L4' || lineCode === 'L4E') return day >= 1 && day <= 5;
   return true;
 }
 
@@ -441,72 +452,86 @@ export function normalizeLineCode(rawLine, rawSae) {
   return 'L1';
 }
 
-export async function getAllLiveBuses() {
+export async function getAllLiveBuses({ signal } = {}) {
   const busesList = [];
+  const responses = await Promise.allSettled(
+    HUB_STOP_IDS.map(async id => {
+      const response = await fetch(`${getApiBaseUrl()}/api/eta?stopId=${encodeURIComponent(id)}`, { signal });
+      if (!response.ok) throw new Error(`ETA hub ${id} returned HTTP ${response.status}`);
+      return response.json();
+    })
+  );
 
-  try {
-    const responses = await Promise.allSettled(
-      HUB_STOP_IDS.map(id => fetch(`${getApiBaseUrl()}/api/eta?stopId=${id}`).then(r => r.ok ? r.json() : null))
-    );
-
-    responses.forEach((res, hubIdx) => {
-      const sourceHubId = HUB_STOP_IDS[hubIdx];
-      if (res.status !== 'fulfilled' || !res.value?.jsontraffics2) return;
-
-      try {
-        const traffics = JSON.parse(res.value.jsontraffics2);
-        traffics.forEach(b => {
-          if (
-            (!b.desLocalCompany || b.desLocalCompany.toLowerCase().includes('soria')) &&
-            b.latitude && b.longitude && parseFloat(b.latitude) !== 0 && parseFloat(b.longitude) !== 0
-          ) {
-            const lineCode = normalizeLineCode(b.desBusLine, b.idBusSAE);
-            const lat = parseFloat(b.latitude);
-            const lng = parseFloat(b.longitude);
-            const rawId = (b.idBus && String(b.idBus).trim() !== '0') ? String(b.idBus).trim() : null;
-            const hubMinutes = b.minutesArrive ?? b.minutesRemaining ?? null;
-
-            let existing = busesList.find(item => {
-              if (rawId && item.rawId === rawId) return true;
-              if (item.line === lineCode) {
-                const dLat = item.lat - lat;
-                const dLng = item.lng - lng;
-                return (dLat * dLat + dLng * dLng) < 0.000001;
-              }
-              return false;
-            });
-
-            if (existing) {
-              existing.lat = lat;
-              existing.lng = lng;
-              if (hubMinutes != null) {
-                existing.hubMinutes = hubMinutes;
-                existing.minutes = hubMinutes;
-              }
-              existing.sourceHubId = sourceHubId;
-            } else {
-              const vehicleKey = rawId ? `BUS-${rawId}` : `BUS-${lineCode}-${lat.toFixed(3)}-${lng.toFixed(3)}`;
-              busesList.push({
-                id: vehicleKey,
-                rawId,
-                line: lineCode,
-                lat,
-                lng,
-                minutes: hubMinutes,
-                hubMinutes,
-                sourceHubId,
-                isLive: true
-              });
-            }
-          }
-        });
-      } catch (e) {
-        console.warn('[TUSoria API] Error parsing traffics payload', e);
-      }
-    });
-  } catch (err) {
-    console.warn('[TUSoria API] Multi-hub live buses fetch failed', err);
+  if (signal?.aborted) {
+    const abortError = new Error('La consulta de datos en vivo se ha cancelado.');
+    abortError.name = 'AbortError';
+    throw abortError;
   }
 
+  let successfulResponses = 0;
+  responses.forEach((result, hubIdx) => {
+    const sourceHubId = HUB_STOP_IDS[hubIdx];
+    if (result.status !== 'fulfilled' || typeof result.value?.jsontraffics2 !== 'string') return;
+
+    try {
+      const traffics = JSON.parse(result.value.jsontraffics2);
+      if (!Array.isArray(traffics)) return;
+      successfulResponses += 1;
+      traffics.forEach(bus => {
+        if (!bus || typeof bus !== 'object') return;
+        const company = typeof bus.desLocalCompany === 'string' ? bus.desLocalCompany.toLowerCase() : '';
+        const lat = Number.parseFloat(bus.latitude);
+        const lng = Number.parseFloat(bus.longitude);
+        if (
+          (company === '' || company.includes('soria')) &&
+          Number.isFinite(lat) && Number.isFinite(lng) &&
+          lat !== 0 && lng !== 0
+        ) {
+          const lineCode = normalizeLineCode(bus.desBusLine, bus.idBusSAE);
+          const rawId = bus.idBus && String(bus.idBus).trim() !== '0' ? String(bus.idBus).trim() : null;
+          const hubMinutes = bus.minutesArrive ?? bus.minutesRemaining ?? null;
+
+          const existing = busesList.find(item => {
+            if (rawId && item.rawId === rawId) return true;
+            if (item.line === lineCode) {
+              const dLat = item.lat - lat;
+              const dLng = item.lng - lng;
+              return (dLat * dLat + dLng * dLng) < 0.000001;
+            }
+            return false;
+          });
+
+          if (existing) {
+            existing.lat = lat;
+            existing.lng = lng;
+            if (hubMinutes != null) {
+              existing.hubMinutes = hubMinutes;
+              existing.minutes = hubMinutes;
+            }
+            existing.sourceHubId = sourceHubId;
+          } else {
+            const vehicleKey = rawId ? `BUS-${rawId}` : `BUS-${lineCode}-${lat.toFixed(3)}-${lng.toFixed(3)}`;
+            busesList.push({
+              id: vehicleKey,
+              rawId,
+              line: lineCode,
+              lat,
+              lng,
+              minutes: hubMinutes,
+              hubMinutes,
+              sourceHubId,
+              isLive: true
+            });
+          }
+        }
+      });
+    } catch (error) {
+      console.warn(`[TUSoria API] Error parsing live bus payload from hub ${sourceHubId}:`, error);
+    }
+  });
+
+  if (successfulResponses === 0) {
+    throw new Error('No se pudo consultar ningún punto de referencia del servicio en vivo.');
+  }
   return busesList;
 }

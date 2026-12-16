@@ -91,6 +91,28 @@ describe('/api/eta Proxy', () => {
   });
 
   describe('Upstream Responses', () => {
+    it('coalesces simultaneous requests for the same stop into one upstream call', async () => {
+      mockHttpsRequest(200, '{"jsontraffics2":"[]"}');
+      const request = { query: { stopId: 'inflight1' } };
+      const makeResponse = () => ({
+        status: vi.fn().mockReturnThis(),
+        json: vi.fn().mockReturnThis(),
+        setHeader: vi.fn()
+      });
+      const firstResponse = makeResponse();
+      const secondResponse = makeResponse();
+
+      await Promise.all([
+        handler(request, firstResponse),
+        handler(request, secondResponse)
+      ]);
+
+      expect(https.request).toHaveBeenCalledTimes(1);
+      expect(firstResponse.json).toHaveBeenCalledWith({ jsontraffics2: '[]' });
+      expect(secondResponse.json).toHaveBeenCalledWith({ jsontraffics2: '[]' });
+      expect(secondResponse.setHeader).toHaveBeenCalledWith('X-Cache-Status', 'HIT-INFLIGHT');
+    });
+
     it('handles HTTP 200 with valid JSON correctly', async () => {
       mockReq.query.stopId = '11';
       mockHttpsRequest(200, JSON.stringify({ jsontraffics2: "[{}]" }));

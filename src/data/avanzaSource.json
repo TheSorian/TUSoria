@@ -1,0 +1,10 @@
+{
+  "officialListingUrl": "https://soria.avanzagrupo.com/todas-las-lineas",
+  "lastDetectedDocumentUrl": "https://soria.avanzagrupo.com/documents/d/soria/folleto-lineas-y-horarios-soria_web_septiembre2025_comprimido",
+  "lastReviewedDocumentUrl": null,
+  "lastReviewedSha256": null,
+  "applicationScheduleSource": "horarios-actualizados-vigentes-desde-el-20marzo2025.pdf",
+  "status": "review-required",
+  "lastReviewedAt": null,
+  "notes": "La página oficial enlaza actualmente al folleto de septiembre de 2025. Las matrices locales citan marzo de 2025 y no deben presentarse como reconciliadas hasta completar una revisión línea por línea."
+}

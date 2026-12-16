@@ -17,9 +17,10 @@ describe('Vite Dev Proxy Adapter', () => {
     plugin.configureServer({ middlewares: { use: useMock } });
   });
 
-  it('registers the /api/eta middleware', () => {
-    expect(useMock).toHaveBeenCalledTimes(1);
+  it('registers Vercel-compatible ETA and admin API middleware', () => {
+    expect(useMock).toHaveBeenCalledTimes(2);
     expect(useMock.mock.calls[0][0]).toBe('/api/eta');
+    expect(typeof useMock.mock.calls[1][0]).toBe('function');
   });
 
   it('polyfills req.query and passes to handler (Case 1)', async () => {
@@ -47,6 +48,26 @@ describe('Vite Dev Proxy Adapter', () => {
     expect(res.end).toHaveBeenCalledWith(JSON.stringify({ ok: true }));
   });
 
+  it('routes admin API requests to the serverless handler in local dev', async () => {
+    const middleware = useMock.mock.calls[1][0];
+    const req = { url: '/api/admin/session', method: 'GET', headers: { host: 'localhost:5173' } };
+    const res = { setHeader: vi.fn(), end: vi.fn() };
+    const next = vi.fn();
+
+    await middleware(req, res, next);
+
+    expect(next).not.toHaveBeenCalled();
+    expect(res.statusCode).toBe(200);
+    expect(JSON.parse(res.end.mock.calls[0][0]).authenticated).toBe(false);
+  });
+
+  it('passes through paths that are not serverless API routes', () => {
+    const middleware = useMock.mock.calls[1][0];
+    const next = vi.fn();
+    middleware({ url: '/admin', headers: { host: 'localhost:5173' } }, {}, next);
+    expect(next).toHaveBeenCalledTimes(1);
+  });
+
   it('handles errors gracefully in the proxy', async () => {
     const middleware = useMock.mock.calls[0][1];
     
@@ -58,6 +79,6 @@ describe('Vite Dev Proxy Adapter', () => {
     await middleware(req, res);
     
     expect(res.statusCode).toBe(500);
-    expect(res.end).toHaveBeenCalledWith(JSON.stringify({ error: "Local proxy crash" }));
+    expect(res.end).toHaveBeenCalledWith(JSON.stringify({ error: 'Local proxy error.' }));
   });
 });

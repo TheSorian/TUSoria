@@ -28,8 +28,8 @@ export default defineConfig({
         name: 'TUSoria',
         short_name: 'TUSoria',
         description: 'Transporte Urbano de Soria en Tiempo Real',
-        theme_color: '#0c1425',
-        background_color: '#0c1425',
+        theme_color: '#176b9a',
+        background_color: '#f3f6fa',
         display: 'standalone',
         icons: [
           {

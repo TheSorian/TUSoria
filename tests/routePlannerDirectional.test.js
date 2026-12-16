@@ -87,7 +87,10 @@ describe('FASE 2: Routing Correcto (Topológico & Temporal)', () => {
       ]);
 
       // Pasajero tarda 3 min en llegar caminando
-      const depInfo = await getNextDepartureInfo('L1', '1', 'Plaza Mariano Granados', null, 10 * 60 + 3);
+      const getStopETAs = vi.fn().mockResolvedValue([
+        { lineCode: 'L1', minutesArrive: 8 }
+      ]);
+      const depInfo = await getNextDepartureInfo('L1', '1', 'Plaza Mariano Granados', getStopETAs, 10 * 60 + 3);
       
       expect(depInfo.isRealTime).toBe(true);
       expect(depInfo.waitMin).toBe(5); // 8 min bus - 3 min caminata = 5 min de espera neta en parada

@@ -1,6 +1,7 @@
 /**
- * FULL Official Avanza Soria timetables.
+ * Local reference schedules transcribed from an Avanza Soria brochure.
  * Source: horarios-actualizados-vigentes-desde-el-20marzo2025.pdf
+ * Review status: not reconciled with the brochure currently linked by Avanza; see docs/AVANZA_SOURCES.md.
  */
 export const AVANZA_FULL_SCHEDULES = {
   "L1": {

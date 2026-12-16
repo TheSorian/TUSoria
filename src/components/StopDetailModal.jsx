@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { getFallbackETAs } from '../services/avanzaApi';
-import { useLiveData } from '../context/LiveDataContext';
+import { useLiveData } from '../context/useLiveData.js';
 import { SORIA_LINES } from '../data/soriaLines';
 import { CAMARETAS_TIMETABLE } from '../data/camaretasSchedule';
 import { AVANZA_FULL_SCHEDULES } from '../data/avanzaSchedules';
@@ -205,7 +205,7 @@ export default function StopDetailModal({ stop, onClose }) {
                 ⏱️ Tiempo Real
               </button>
               <button className={activeTab === 'schedule' ? 'active' : ''} onClick={() => setActiveTab('schedule')}>
-                📅 Horarios Oficiales
+                📅 Horarios de referencia
               </button>
             </div>
           </div>

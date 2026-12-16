@@ -21,28 +21,27 @@ describe('avanzaApi', () => {
   });
 
   describe('isLineActiveToday', () => {
-    it('L1, L2, L3, L4 are active Mon-Sat but not Sunday', () => {
-      const monday = new Date('2023-10-09T10:00:00'); // Monday
-      const sunday = new Date('2023-10-15T10:00:00'); // Sunday
+    it('matches the official service-day pattern for L1, L2, L3, L4, L4E and EX', () => {
+      const monday = new Date('2023-10-09T10:00:00');
+      const saturday = new Date('2023-10-14T10:00:00');
+      const sunday = new Date('2023-10-15T10:00:00');
 
-      expect(isLineActiveToday('L1', monday)).toBe(true);
+      expect(isLineActiveToday('L1', saturday)).toBe(true);
+      expect(isLineActiveToday('L2', saturday)).toBe(true);
+      expect(isLineActiveToday('EX', saturday)).toBe(true);
+      expect(isLineActiveToday('L3', saturday)).toBe(false);
+      expect(isLineActiveToday('L4', saturday)).toBe(false);
+      expect(isLineActiveToday('L4E', saturday)).toBe(false);
       expect(isLineActiveToday('L1', sunday)).toBe(false);
+      expect(isLineActiveToday('L3', monday)).toBe(true);
     });
 
-    it('C is active only on Sundays', () => {
+    it('C is active only on Sundays in the weekday calendar model', () => {
       const monday = new Date('2023-10-09T10:00:00');
       const sunday = new Date('2023-10-15T10:00:00');
 
       expect(isLineActiveToday('C', monday)).toBe(false);
       expect(isLineActiveToday('C', sunday)).toBe(true);
-    });
-
-    it('L4E and EX are active only Mon-Fri', () => {
-      const friday = new Date('2023-10-13T10:00:00'); // Friday
-      const saturday = new Date('2023-10-14T10:00:00'); // Saturday
-
-      expect(isLineActiveToday('EX', friday)).toBe(true);
-      expect(isLineActiveToday('EX', saturday)).toBe(false);
     });
   });
 

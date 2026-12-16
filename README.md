@@ -1,34 +1,23 @@
 # 🚌 TUSoria — Transporte Urbano de Soria en Tiempo Real
 
 [![Vite](https://img.shields.io/badge/Vite-8.2+-646CFF?style=flat&logo=vite&logoColor=white)](https://vitejs.dev/)
-[![React](https://img.shields.io/badge/React-18+-61DAFB?style=flat&logo=react&logoColor=black)](https://react.dev/)
-[![Vitest](https://img.shields.io/badge/Tests-102%20passing-brightgreen?style=flat&logo=vitest&logoColor=white)](https://vitest.dev/)
+[![React](https://img.shields.io/badge/React-19+-61DAFB?style=flat&logo=react&logoColor=black)](https://react.dev/)
+[![Vitest](https://img.shields.io/badge/Tests-140%20passing-brightgreen?style=flat&logo=vitest&logoColor=white)](https://vitest.dev/)
 [![PWA](https://img.shields.io/badge/PWA-Installable-blueviolet?style=flat&logo=pwa&logoColor=white)](https://web.dev/progressive-web-apps/)
-[![Android APK](https://img.shields.io/badge/Android-APK%20Disponible-3DDC84?style=flat&logo=android&logoColor=white)](https://github.com/TheSorian/TUSoria/releases/tag/latest-apk)
-[![License](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 **TUSoria** es una aplicación web progresiva (PWA) y app nativa Android de alto rendimiento, diseñada para consultar en tiempo real el transporte urbano de la ciudad de Soria (Avanza Soria) y la conexión metropolitana con Golmayo / Las Camaretas.
 
-Permite ver la ubicación estimada de los autobuses, tiempos de llegada en cada parada, consultar horarios oficiales completos y planificar rutas punto a punto con cálculo de salidas y llegadas programadas.
+Permite consultar el mapa, las llegadas estimadas, la matriz de horarios integrada y planificar rutas punto a punto. La procedencia y fecha de los horarios se detallan en la sección de fuentes; no se consideran actualizados hasta completar la revisión de Avanza.
 
 ---
 
-## 📱 Descarga de la App Nativa (APK Android)
+## 📱 Aplicación Android
 
-Además de usar TUSoria desde el navegador como **PWA instalable**, dispones de la aplicación nativa para **Android** compilada mediante Capacitor.
+La aplicación web puede empaquetarse con Capacitor; su configuración de producción conserva `server.url` en Vercel y carga la aplicación desde `https://tu-soria.vercel.app`.
 
-### 📥 Descarga Directa
-Puedes descargar la versión más reciente lista para instalar desde GitHub:
+El artefacto histórico adjunto a la release `latest-apk` se llama `app-debug.apk`. No se ha verificado su firma ni que pueda actualizarse sobre instalaciones previas, así que no se presenta como una versión Release actualizable. El flujo de Release requiere un almacén de firma estable guardado como secretos de GitHub Actions (`ANDROID_KEYSTORE_BASE64`, `ANDROID_KEY_ALIAS`, `ANDROID_KEYSTORE_PASSWORD` y `ANDROID_KEY_PASSWORD`). No se guardan ni solicitan claves de firma en el repositorio o en el chat. Hasta que esos secretos se configuren y el flujo se ejecute con éxito, no se puede garantizar la firma ni la actualización sobre el APK anterior.
 
-👉 **[Descargar TUSoria APK (Última versión)](https://github.com/TheSorian/TUSoria/releases/tag/latest-apk)**
-
-### 📲 Cómo instalar en tu móvil:
-1. Pulsa en el enlace superior y descarga el archivo `.apk` en tu dispositivo Android.
-2. Abre la descarga. Si tu móvil lo solicita, permite *"Instalar aplicaciones de fuentes desconocidas"* para tu navegador o gestor de descargas.
-3. Pulsa **Instalar**.
-4. ¡Listo! Disfruta de la app con apertura instantánea, pantalla completa y soporte de geolocalización GPS nativa.
-
-> **Compilación Bajo Demanda:** El repositorio incluye un flujo de trabajo en **GitHub Actions** (`.github/workflows/build-apk.yml`) que permite generar y publicar el APK actualizado cuando se desee ejecutándolo manualmente desde la pestaña *Actions*.
+> La compilación, instalación y actualización en un dispositivo Android real no se han probado en esta auditoría. Consulta `.github/workflows/build-apk.yml` y `docs/ANDROID_RELEASE.md` para el proceso de Release.
 
 ---
 
@@ -40,9 +29,9 @@ Puedes descargar la versión más reciente lista para instalar desde GitHub:
 - Flechas direccionales dinámicas y visualización de rutas con un solo clic.
 
 ### ⏱️ 2. Motor de Tiempos de Llegada Híbrido (SAE 2.0)
-- **Tiempo real SAE:** Conexión con los sistemas de posicionamiento GPS de los autobuses de Avanza.
+- **ETA SAE:** el cliente consulta el proxy de Avanza en Vercel y puede combinar llegadas, GPS y horarios integrados. Esta auditoría no probó el endpoint de Avanza en vivo.
 - **Interpolación Topológica Progresiva:** Si una parada no reporta señal GPS directa, el algoritmo busca la parada ancla anterior en el grafo de la línea y calcula el tiempo exacto de llegada considerando la velocidad comercial media.
-- **Fallback a Horarios Oficiales:** Fuera del horario de emisión de balizas, calcula la próxima salida con base en la matriz horaria oficial.
+- **Fallback programado:** si no hay ETA en vivo disponible, calcula la próxima salida usando la matriz horaria integrada (con la fecha de procedencia y revisión pendiente indicadas más abajo).
 
 ### 🧭 3. Planificador Inteligente de Rutas
 - **`⏱️ Salir ahora`**: Busca las mejores opciones con el tráfico y estado actual de los autobuses.
@@ -50,14 +39,22 @@ Puedes descargar la versión más reciente lista para instalar desde GitHub:
 - **`🏁 Llegar a las...`** *(Backward Scheduling)*: Permite fijar la hora a la que necesitas estar en tu destino (ej. Hospital o Estación) y calcula hacia atrás a qué hora exacta debes salir de casa.
 - **Transbordos optimizados:** Detección de enlaces en paradas hub (Mariano Granados, Hospital, Estación de Autobuses, etc.) con margen de seguridad mínimo de 2 minutos.
 
-### 📅 4. Horarios Oficiales Completos
-- Base de datos exhaustiva de horarios oficiales vigentes de Avanza Soria (marzo 2025).
-- Tabla interactiva desglosada por paradas y expediciones estándar y con prolongaciones (`*Calaverón` y `*Polígono`).
+### 📅 4. Horarios de la red
+- La matriz local identifica como fuente el folleto de Avanza vigente desde el 20 de marzo de 2025.
+- La página oficial enlaza ahora un folleto de septiembre de 2025; la matriz aún requiere una comparación completa línea por línea y no se afirma que esté reconciliada o vigente.
+- El flujo de revisión descarga y extrae el PDF oficial, comprueba cobertura de líneas y horarios y genera un artefacto para revisión; no cambia ni publica horarios automáticamente. Consulta [`docs/AVANZA_SOURCES.md`](docs/AVANZA_SOURCES.md).
+- La tabla interactiva se desglosa por paradas y expediciones estándar y con prolongaciones (`*Calaverón` y `*Polígono`).
 
 ### 📱 5. PWA (Progressive Web App) Offline-Ready
 - Totalmente instalable en iOS, Android y escritorio.
 - Iconos adaptativos W3C con zona segura *Maskable* (192x192 y 512x512).
 - Service Worker con caché inteligente (Workbox).
+
+### 🔔 6. Avisos de servicio
+- Avisos gestionados manualmente desde `/admin`, con borradores, severidad, líneas y fechas de vigencia.
+- Acceso con contraseña de administrador aleatoria almacenada como secreto en el servidor.
+- El archivo maestro vive en un repositorio privado de GitHub; el endpoint público solo entrega avisos publicados y vigentes.
+- Guía de despliegue: [`docs/ALERTS_ADMIN.md`](docs/ALERTS_ADMIN.md).
 
 ---
 
@@ -65,13 +62,13 @@ Puedes descargar la versión más reciente lista para instalar desde GitHub:
 
 | Línea | Denominación Oficial | Recorrido / Terminales | Tipo de Servicio |
 |:---:|:---|:---|:---:|
-| **L1** | Centro – Hospitales (vía Pajaritos) | Plaza Mariano Granados ➔ Campus Los Pajaritos ➔ Hospital Santa Bárbara (*Calaverón) | Diario (L-S) |
-| **L2** | Centro – Polígono – Estación Autobuses | El Salvador ➔ Estación Autobuses ➔ Santa Bárbara (*Polígono Las Casas) | Diario (L-S) |
-| **L3** | Centro – Hospitales (vía Royales) | Plaza Mariano Granados ➔ Los Royales ➔ Hospital Santa Bárbara (*Calaverón) | Diario (L-S) |
-| **L4** | Centro – Hospitales – Estación | Plaza Mariano Granados ➔ Hospital Santa Bárbara ➔ Estación de Autobuses | Diario (L-S) |
-| **L4E** | El Salvador – Barrio de Las Casas | El Salvador ➔ Polígono Industrial ➔ Barrio de Las Casas | Expediciones de turno (L-V) |
-| **C** | **Línea Circular** (Festivos) | El Salvador ➔ Barriada ➔ Royales ➔ Granados ➔ Calaverón ➔ Hospital ➔ Estación | Domingos y Festivos |
-| **EX** | Exprés Polígono Industrial Valcorba | Plaza Mariano Granados ➔ Polígono Valcorba / Las Casas | Turnos laborales (06:45, 07:45, 14:45) |
+| **L1** | Centro – Hospitales (vía Pajaritos) | Plaza Mariano Granados ➔ Campus Los Pajaritos ➔ Hospital Santa Bárbara (*Calaverón) | Laborables y sábados |
+| **L2** | Centro – Polígono – Estación Autobuses | El Salvador ➔ Estación Autobuses ➔ Santa Bárbara (*Polígono Las Casas) | Laborables y sábados |
+| **L3** | Centro – Hospitales (vía Royales) | Plaza Mariano Granados ➔ Los Royales ➔ Hospital Santa Bárbara (*Calaverón) | Laborables |
+| **L4** | Centro – Hospitales – Estación | Plaza Mariano Granados ➔ Hospital Santa Bárbara ➔ Estación de Autobuses | Laborables (mañanas) |
+| **L4E** | El Salvador – Barrio de Las Casas | El Salvador ➔ Polígono Industrial ➔ Barrio de Las Casas | Laborables (mañanas) |
+| **C** | **Línea Circular** (Festivos) | El Salvador ➔ Barriada ➔ Royales ➔ Granados ➔ Calaverón ➔ Hospital ➔ Estación | Domingos y festivos |
+| **EX** | Exprés Polígono Industrial Valcorba | Plaza Mariano Granados ➔ Polígono Valcorba / Las Casas | Laborables y sábados |
 | **LC** | Soria – CC Camaretas (Golmayo) | Av. Duques de Soria / Estación ➔ Centro Cívico Las Camaretas | Diario (Lunes a Domingo) |
 
 > ℹ️ *Los horarios exactos de paso para cada parada pueden consultarse interactivamente desde la sección **Líneas y Horarios** de la aplicación.*
@@ -84,10 +81,16 @@ Puedes descargar la versión más reciente lista para instalar desde GitHub:
 SoriaBus/
 ├── .github/
 │   └── workflows/
-│       └── build-apk.yml       # Compilación y publicación automática del APK Android
+│       └── build-apk.yml       # Build Android Release firmado por demanda, sujeto a secretos CI
 ├── android/                    # Proyecto nativo Android (Capacitor)
 ├── api/
+│   ├── admin/                  # Acceso con contraseña, sesión y edición protegida de avisos
+│   ├── alerts.js               # Endpoint público de avisos publicados/vigentes
 │   └── eta.js                  # Proxy Serverless para la API de Avanza (TLS y fallback)
+├── lib/
+│   ├── adminAuth.js            # Sesiones firmadas, cookies y allowlist
+│   ├── alertValidation.js      # Validación del JSON de avisos
+│   └── alertsRepository.js     # Lectura/escritura en GitHub privado
 ├── public/
 │   ├── favicon.svg             # Favicon vectorial
 │   ├── pwa-192x192.png         # Iconos PWA estándar
@@ -101,7 +104,8 @@ SoriaBus/
 │   │   ├── RouteResultsDrawer.jsx # Visualizador de itinerarios paso a paso
 │   │   ├── StopDetailModal.jsx # Tiempos en tiempo real y horarios por parada
 │   │   ├── LinesView.jsx       # Selector y tablas completas de horarios
-│   │   └── AlertsView.jsx      # Avisos del servicio e incidencias
+│   │   ├── AlertsView.jsx      # Avisos del servicio e incidencias
+│   │   └── AdminAlertsView.jsx # Panel privado de edición de avisos
 │   ├── context/
 │   │   └── LiveDataContext.jsx # Estado global y suscripciones en tiempo real
 │   ├── data/
@@ -109,7 +113,8 @@ SoriaBus/
 │   │   ├── soriaLinesData.js   # Paradas oficiales con coordenadas GPS
 │   │   ├── avanzaSchedules.js  # Matriz horaria oficial Avanza
 │   │   ├── camaretasSchedule.js# Horarios línea Camaretas
-│   │   └── topologyMap.js      # Grafo y topología de secuencias de paradas
+│   │   ├── topologyMap.js      # Grafo y topología de secuencias de paradas
+│   │   └── serviceAlerts.json  # Semilla vacía de avisos: no se republican incidencias antiguas
 │   ├── services/
 │   │   ├── avanzaApi.js        # Cliente API de tiempos de espera
 │   │   ├── etaEngine.js        # Motor de interpolación y cálculo de ETAs
@@ -172,7 +177,7 @@ npm run build
 
 ## 📦 Despliegue
 
-- **Web / PWA:** Listo para ser desplegado en **Vercel** o **Netlify**. La función serverless en `api/eta.js` se configura automáticamente para gestionar las peticiones a la API del SAE.
+- **Web / PWA y backend:** producción se sirve en **Vercel**. Las funciones de `api/` gestionan ETA y avisos; `/admin` y su almacenamiento requieren Vercel y un repositorio privado de GitHub. No se usa GitHub Pages. Configuración: [`docs/ALERTS_ADMIN.md`](docs/ALERTS_ADMIN.md).
 - **Android Nativo:** El proyecto Capacitor sincroniza la carpeta `dist` con el proyecto Android:
   ```bash
   npm run build
@@ -183,7 +188,7 @@ npm run build
 
 ## 📄 Licencia
 
-Este proyecto está distribuido bajo la licencia **MIT**. Consulta el archivo `LICENSE` para más detalles.
+El repositorio no incluye actualmente un archivo `LICENSE`; por tanto, este README no declara ni presupone una licencia MIT. Añade un archivo de licencia explícito si el titular decide publicar una.
 
 ---
 
