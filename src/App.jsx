@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import SearchBar from './components/SearchBar';
-import Header from './components/Header';
 import NavigationTabs from './components/NavigationTabs';
 import MapView from './components/MapView';
 import LinesView from './components/LinesView';
@@ -8,7 +7,6 @@ import AlertsView from './components/AlertsView';
 import StopDetailModal from './components/StopDetailModal';
 import RouteResultsDrawer from './components/RouteResultsDrawer';
 import { LiveDataProvider } from './context/LiveDataContext';
-import { useLiveData } from './context/useLiveData.js';
 import { fetchServiceAlertsData } from './services/avanzaApi';
 import { getActiveServiceAlerts } from './utils/serviceAlerts';
 
@@ -46,7 +44,6 @@ function AppExperience({ activeTab, setActiveTab }) {
   const [calculatedRoutes, setCalculatedRoutes] = useState(null);
   const [userLocation, setUserLocation] = useState(null);
   const [geoPermission, setGeoPermission] = useState('idle');
-  const { liveBuses, lastUpdated, isLoading, error: liveError, isStale, isDead } = useLiveData();
 
   useEffect(() => {
     if (!userLocation?.updatedAt) return undefined;
@@ -116,36 +113,25 @@ function AppExperience({ activeTab, setActiveTab }) {
     };
   }, []);
 
-  const requestLocation = useCallback(() => new Promise((resolve) => {
-    setUserLocation(null);
-    setGeoPermission('requesting');
-
+  useEffect(() => {
     if (!navigator.geolocation) {
       setGeoPermission('unavailable');
-      resolve(null);
       return;
     }
-
     navigator.geolocation.getCurrentPosition(
       position => {
-        const location = {
+        setUserLocation({
           lat: position.coords.latitude,
           lng: position.coords.longitude,
           accuracy: position.coords.accuracy,
           updatedAt: Date.now()
-        };
-        setUserLocation(location);
+        });
         setGeoPermission('granted');
-        resolve(location);
       },
-      geolocationError => {
-        setUserLocation(null);
-        setGeoPermission(geolocationError.code === 1 ? 'denied' : 'error');
-        resolve(null);
-      },
-      { enableHighAccuracy: true, timeout: 12_000, maximumAge: 0 }
+      () => setGeoPermission('denied'),
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 }
     );
-  }), []);
+  }, []);
 
   const handleSelectLocation = useCallback((item) => {
     setSelectedTarget(item);
@@ -171,23 +157,16 @@ function AppExperience({ activeTab, setActiveTab }) {
 
   return (
     <div className="app-shell">
-      <Header
-        activeTab={activeTab}
-        alertsCount={alerts.length}
-        onOpenAlerts={() => setActiveTab('alerts')}
-        liveStatus={{ liveBuses, lastUpdated, isLoading, error: liveError, isStale, isDead }}
-      />
 
-      {activeTab === 'map' && (
-        <SearchBar
-          userLocation={userLocation}
-          geoPermission={geoPermission}
-          onRequestLocation={requestLocation}
-          onSelectStop={handleSelectLocation}
-          onRoutesFound={routes => setCalculatedRoutes(routes.length ? routes : null)}
-          onResetSearch={handleResetSearch}
-        />
-      )}
+      <SearchBar
+        userLocation={userLocation}
+        selectedStop={selectedStop}
+        geoPermission={geoPermission}
+        alertsCount={alerts.length}
+        onSelectStop={handleSelectLocation}
+        onRoutesFound={routes => setCalculatedRoutes(routes?.length ? routes : null)}
+        onResetSearch={handleResetSearch}
+      />
 
       <main className={`main-content ${activeTab === 'map' ? 'main-content-map' : 'main-content-page'}`}>
         {activeTab === 'map' && (
@@ -247,7 +226,7 @@ function AppExperience({ activeTab, setActiveTab }) {
 export default function App() {
   const [activeTab, setActiveTab] = useState('map');
   return (
-    <LiveDataProvider enabled={activeTab === 'map'}>
+    <LiveDataProvider>
       <AppExperience activeTab={activeTab} setActiveTab={setActiveTab} />
     </LiveDataProvider>
   );

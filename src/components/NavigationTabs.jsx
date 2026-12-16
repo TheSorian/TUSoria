@@ -1,28 +1,26 @@
 import React from 'react';
-import { Bell, BusFront, Map } from 'lucide-react';
 
 const TABS = [
-  { id: 'map', label: 'Mapa', Icon: Map },
-  { id: 'lines', label: 'Líneas', Icon: BusFront },
-  { id: 'alerts', label: 'Avisos', Icon: Bell }
+  { id: 'map',    label: 'Mapa',   icon: '­ƒù║´©Å' },
+  { id: 'lines',  label: 'L├¡neas', icon: '­ƒÜî' },
+  { id: 'alerts', label: 'Avisos', icon: 'ÔÜá´©Å', hasBadge: true },
 ];
 
-export default function NavigationTabs({ activeTab, onTabChange, alertsCount = 0 }) {
+export default function NavigationTabs({ activeTab, onTabChange, alertsCount }) {
   return (
-    <nav className="bottom-nav" aria-label="Navegación principal">
-      {TABS.map(({ id, label, Icon }) => (
+    <nav className="bottom-nav" role="tablist" aria-label="Navegaci├│n principal de la aplicaci├│n">
+      {TABS.map((tab) => (
         <button
-          key={id}
-          type="button"
-          className={`bottom-nav-item ${activeTab === id ? 'active' : ''}`}
-          onClick={() => onTabChange(id)}
-          aria-current={activeTab === id ? 'page' : undefined}
+          key={tab.id}
+          role="tab"
+          aria-selected={activeTab === tab.id}
+          aria-label={tab.label}
+          className={`bottom-nav-item ${activeTab === tab.id ? 'active' : ''}`}
+          onClick={() => onTabChange(tab.id)}
         >
-          <span className="tab-icon-wrap">
-            <Icon className="tab-icon" size={19} strokeWidth={2} aria-hidden="true" />
-            {id === 'alerts' && alertsCount > 0 && <span className="alert-dot" aria-hidden="true" />}
-          </span>
-          <span className="tab-label">{label}</span>
+          <span className="tab-icon" aria-hidden="true">{tab.icon}</span>
+          <span className="tab-label">{tab.label}</span>
+          {tab.hasBadge && alertsCount > 0 && <span className="alert-dot" aria-label="Nuevos avisos" />}
         </button>
       ))}
     </nav>

@@ -1,474 +1,314 @@
-import React, { useEffect, useRef, useState } from 'react';
-import {
-  AlertCircle,
-  ArrowDownUp,
-  BusFront,
-  CalendarDays,
-  Clock3,
-  Compass,
-  LoaderCircle,
-  MapPin,
-  Navigation,
-  Route,
-  Search,
-  X
-} from 'lucide-react';
-import { geocodeQuery, getAutocompleteSuggestions, planAddressRoute } from '../services/routePlanner';
+import React, { useState, useEffect, useRef } from 'react';
+import { getAutocompleteSuggestions, planAddressRoute } from '../services/routePlanner';
 import { useLiveData } from '../context/useLiveData.js';
 
-const LOCATION_MAX_AGE_MS = 5 * 60 * 1000;
-
-function getInitialTime() {
-  const now = new Date();
-  return `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
-}
-
-function getSuggestionIcon(item) {
-  if (item.type === 'stop') return <BusFront size={18} aria-hidden="true" />;
-  if (item.type === 'place') return <MapPin size={18} aria-hidden="true" />;
-  return <Compass size={18} aria-hidden="true" />;
-}
-
-function isFreshLocation(location) {
-  return Boolean(
-    location && Number.isFinite(location.lat) && Number.isFinite(location.lng) &&
-    Number.isFinite(location.updatedAt) && Date.now() - location.updatedAt <= LOCATION_MAX_AGE_MS
-  );
-}
-
-export default function SearchBar({
-  onSelectStop,
-  onRoutesFound,
-  onResetSearch,
-  userLocation,
-  onRequestLocation,
-  geoPermission = 'idle'
-}) {
-  const [mode, setMode] = useState('stop');
-  const [stopQuery, setStopQuery] = useState('');
+export default function SearchBar({ onSelectStop, onRoutesFound, onResetSearch, userLocation }) {
+  const [isAdvancedMode, setIsAdvancedMode] = useState(false);
+  const [destQuery, setDestQuery] = useState('');
   const [originQuery, setOriginQuery] = useState('');
-  const [destinationQuery, setDestinationQuery] = useState('');
-  const [originSelection, setOriginSelection] = useState(null);
-  const [destinationSelection, setDestinationSelection] = useState(null);
-  const [activeField, setActiveField] = useState('stop');
-  const [suggestions, setSuggestions] = useState([]);
-  const [showSuggestions, setShowSuggestions] = useState(false);
-  const [isLoadingSuggestions, setIsLoadingSuggestions] = useState(false);
-  const [isSearchingRoute, setIsSearchingRoute] = useState(false);
-  const [isRequestingLocation, setIsRequestingLocation] = useState(false);
-  const [error, setError] = useState('');
-  const [timeMode, setTimeMode] = useState('now');
-  const [timeValue, setTimeValue] = useState(getInitialTime);
-  const [dayOption, setDayOption] = useState('today');
 
-  const containerRef = useRef(null);
-  const requestSequence = useRef(0);
+  const [activeInput, setActiveInput] = useState('dest'); // 'origin' | 'dest'
+  const [suggestions, setSuggestions] = useState([]);
+  const [isSearching, setIsSearching] = useState(false);
+  const [showDropdown, setShowDropdown] = useState(false);
+
+  const searchContainerRef = useRef(null);
   const { getStopETAs } = useLiveData();
 
-  const activeQuery = activeField === 'stop'
-    ? stopQuery
-    : activeField === 'origin'
-      ? originQuery
-      : destinationQuery;
-
+  // Close autocomplete on click outside
   useEffect(() => {
-    const query = activeQuery.trim();
-    const sequence = ++requestSequence.current;
-    if (query.length < 2) {
-      setSuggestions([]);
-      setShowSuggestions(false);
-      setIsLoadingSuggestions(false);
-      return undefined;
-    }
-
-    let cancelled = false;
-    const timeoutId = window.setTimeout(async () => {
-      setIsLoadingSuggestions(true);
-      try {
-        const items = await getAutocompleteSuggestions(query);
-        if (!cancelled && sequence === requestSequence.current) {
-          setSuggestions(items);
-          setShowSuggestions(true);
-        }
-      } catch {
-        if (!cancelled && sequence === requestSequence.current) {
-          setSuggestions([]);
-          setShowSuggestions(true);
-        }
-      } finally {
-        if (!cancelled && sequence === requestSequence.current) setIsLoadingSuggestions(false);
-      }
-    }, 260);
-
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timeoutId);
-    };
-  }, [activeQuery]);
-
-  useEffect(() => {
-    function handlePointerDown(event) {
-      if (containerRef.current && !containerRef.current.contains(event.target)) {
-        setShowSuggestions(false);
+    function handleClickOutside(e) {
+      if (searchContainerRef.current && !searchContainerRef.current.contains(e.target)) {
+        setShowDropdown(false);
       }
     }
-    document.addEventListener('pointerdown', handlePointerDown);
-    return () => document.removeEventListener('pointerdown', handlePointerDown);
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
-  const changeMode = (nextMode) => {
-    if (nextMode === mode) return;
-    setMode(nextMode);
-    setError('');
-    setSuggestions([]);
-    setShowSuggestions(false);
-    setActiveField(nextMode === 'stop' ? 'stop' : 'destination');
+  const handleInputChange = async (val, field) => {
+    if (field === 'dest') {
+      setDestQuery(val);
+      setActiveInput('dest');
+    } else {
+      setOriginQuery(val);
+      setActiveInput('origin');
+    }
+
+    if (!val || val.trim().length < 2) {
+      setSuggestions([]);
+      setShowDropdown(false);
+      return;
+    }
+
+    const items = await getAutocompleteSuggestions(val);
+    setSuggestions(items);
+    setShowDropdown(items.length > 0);
   };
 
-  const handleInputChange = (value, field) => {
-    setError('');
-    setActiveField(field);
-    setShowSuggestions(true);
-
-    if (field === 'stop') {
-      setStopQuery(value);
-      return;
-    }
-    if (field === 'origin') {
-      setOriginQuery(value);
-      setOriginSelection(null);
-      return;
-    }
-    setDestinationQuery(value);
-    setDestinationSelection(null);
-  };
-
-  const handleSelectSuggestion = async (item) => {
-    setShowSuggestions(false);
-    setError('');
-    if (activeField === 'stop') {
-      setStopQuery(item.name);
-      if (Number.isFinite(Number(item.lat)) && Number.isFinite(Number(item.lng)) && !(Number(item.lat) === 0 && Number(item.lng) === 0)) {
-        onSelectStop?.(item);
-        return;
-      }
-      try {
-        const locatedItem = await geocodeQuery(item);
-        if (!locatedItem) {
-          setError('No se pudo localizar este lugar. Prueba otra búsqueda o selecciona una parada con ubicación.');
-          return;
-        }
-        onSelectStop?.({ ...item, ...locatedItem });
-      } catch {
-        setError('No se pudo localizar este lugar. Prueba otra búsqueda o selecciona una parada con ubicación.');
-      }
-      return;
-    }
-    if (activeField === 'origin') {
+  const handleSelectSuggestion = (item) => {
+    if (activeInput === 'dest') {
+      setDestQuery(item.name);
+    } else {
       setOriginQuery(item.name);
-      setOriginSelection(item);
-      return;
     }
-    setDestinationQuery(item.name);
-    setDestinationSelection(item);
-  };
-
-  const handleRequestLocation = async () => {
-    if (!onRequestLocation || isRequestingLocation) return;
-    setError('');
-    setIsRequestingLocation(true);
-    setOriginSelection(null);
-    try {
-      const location = await onRequestLocation();
-      if (!location) {
-        setError(geoPermission === 'denied'
-          ? 'No se concedió permiso de ubicación. Puedes escribir el origen manualmente.'
-          : 'No se pudo obtener una ubicación reciente. Puedes escribir el origen manualmente.');
-        return;
-      }
-      const selection = { ...location, name: 'Mi ubicación actual', source: 'gps' };
-      setOriginSelection(selection);
-      setOriginQuery(selection.name);
-      setActiveField('origin');
-      setShowSuggestions(false);
-    } catch {
-      setError('No se pudo obtener una ubicación reciente. Puedes escribir el origen manualmente.');
-    } finally {
-      setIsRequestingLocation(false);
+    setShowDropdown(false);
+    if (onSelectStop) {
+      onSelectStop(item);
     }
   };
 
-  const handleSwapLocations = () => {
-    setOriginQuery(destinationQuery);
-    setDestinationQuery(originQuery);
-    setOriginSelection(destinationSelection);
-    setDestinationSelection(originSelection);
-    setError('');
-  };
+  // Time Options for Route Planning: 'now' | 'depart_at' | 'arrive_by'
+  const [timeMode, setTimeMode] = useState('now');
+  const [customTime, setCustomTime] = useState(() => {
+    const d = new Date();
+    return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  });
+  const [dayOption, setDayOption] = useState('today'); // 'today' | 'tomorrow'
 
-  const handleRouteSearch = async (event) => {
-    event.preventDefault();
-    setError('');
-    setShowSuggestions(false);
+  const handleSearchRoute = async () => {
+    if (!destQuery.trim()) return;
 
-    const destination = destinationSelection || destinationQuery.trim();
-    if (!destination || (typeof destination === 'string' && !destination.trim())) {
-      setError('Indica un destino para buscar el trayecto.');
-      return;
-    }
+    setIsSearching(true);
+    setShowDropdown(false);
 
-    let origin = originSelection || originQuery.trim();
-    if (!origin && isFreshLocation(userLocation)) {
-      origin = { ...userLocation, name: 'Mi ubicación actual', source: 'gps' };
-    }
-    if (!origin) {
-      setError('Indica un origen o usa «Mi ubicación» para obtener uno reciente.');
-      return;
-    }
-    if (typeof origin === 'object' && origin.source === 'gps' && !isFreshLocation(origin)) {
-      setOriginSelection(null);
-      setOriginQuery('');
-      setError('La ubicación ha caducado. Vuelve a solicitarla antes de planificar.');
-      return;
-    }
+    // If no origin specified, use user's GPS location or fallback to "Mi ubicaci├│n actual"
+    const origin = originQuery.trim() ? originQuery.trim() : (userLocation || 'Mi ubicaci├│n actual');
 
-    setIsSearchingRoute(true);
+    // Construct target date
     const targetDate = new Date();
-    if (timeMode !== 'now' && dayOption === 'tomorrow') targetDate.setDate(targetDate.getDate() + 1);
-    if (timeMode !== 'now') {
-      const [hours, minutes] = timeValue.split(':').map(Number);
-      targetDate.setHours(hours, minutes, 0, 0);
+    if (dayOption === 'tomorrow') {
+      targetDate.setDate(targetDate.getDate() + 1);
     }
 
-    try {
-      const routes = await planAddressRoute(
-        origin,
-        destination,
-        isFreshLocation(userLocation) ? userLocation : null,
-        getStopETAs,
-        { mode: timeMode, timeStr: timeMode === 'now' ? '' : timeValue, targetDate }
-      );
-      if (!routes?.length) {
-        setError('No se encontró una ruta en autobús para ese trayecto y horario. Prueba otras direcciones o consulta las líneas.');
-      } else {
-        onRoutesFound?.(routes);
-      }
-    } catch (routeError) {
-      setError(routeError.message || 'No se pudo calcular la ruta. Comprueba las direcciones e inténtalo de nuevo.');
-    } finally {
-      setIsSearchingRoute(false);
-    }
+    const timeOptions = {
+      mode: timeMode,
+      timeStr: timeMode === 'now' ? '' : customTime,
+      targetDate
+    };
+
+    const results = await planAddressRoute(origin, destQuery, userLocation, getStopETAs, timeOptions);
+
+    setIsSearching(false);
+    onRoutesFound(results);
   };
 
-  const handleClearStop = () => {
-    setStopQuery('');
-    setError('');
+  const handleClear = () => {
+    setDestQuery('');
+    setOriginQuery('');
     setSuggestions([]);
-    setShowSuggestions(false);
-    onResetSearch?.();
+    setShowDropdown(false);
+    setTimeMode('now');
+    onResetSearch();
   };
 
-  const canUseRecentLocation = isFreshLocation(userLocation);
+  const handleRequestLocation = () => {
+    if ('geolocation' in navigator) {
+      navigator.geolocation.getCurrentPosition(
+        () => {
+          setOriginQuery('Mi ubicaci├│n actual');
+        },
+        (_err) => {
+          alert('Por favor autoriza los permisos de ubicaci├│n en tu navegador para usar tu posici├│n GPS.');
+        },
+        { enableHighAccuracy: true, timeout: 10000 }
+      );
+    } else {
+      alert('Geolocalizaci├│n no soportada por el navegador.');
+    }
+  };
 
   return (
-    <section className="search-bar-wrapper" aria-label="Búsqueda de transporte" ref={containerRef}>
+    <div className="search-bar-wrapper" ref={searchContainerRef}>
       <div className="search-bar-card">
-        <div className="search-card-heading">
-          <div>
-            <p className="search-eyebrow">Tu viaje por Soria</p>
-            <h2>{mode === 'stop' ? '¿Qué parada buscas?' : 'Planifica tu trayecto'}</h2>
-          </div>
-          <div className="search-mode-switch" role="group" aria-label="Tipo de búsqueda">
-            <button
-              type="button"
-              className={mode === 'stop' ? 'active' : ''}
-              aria-pressed={mode === 'stop'}
-              onClick={() => changeMode('stop')}
-            >
-              <Search size={16} aria-hidden="true" />
-              <span>Parada</span>
-            </button>
-            <button
-              type="button"
-              className={mode === 'route' ? 'active' : ''}
-              aria-pressed={mode === 'route'}
-              onClick={() => changeMode('route')}
-            >
-              <Route size={16} aria-hidden="true" />
-              <span>Ruta</span>
-            </button>
-          </div>
-        </div>
-
-        {mode === 'stop' ? (
-          <div className="stop-search-field">
-            <Search size={19} aria-hidden="true" className="field-leading-icon" />
+        {/* Advanced From/To Toggle */}
+        <div className="flex items-center" style={{ justifyContent: 'space-between', marginBottom: isAdvancedMode ? 8 : 0 }}>
+          <div className="flex items-center gap-2" style={{ flex: 1 }}>
+            <div style={{ width: 28, height: 28, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'linear-gradient(135deg, #2563eb, #1d4ed8)', borderRadius: '8px', boxShadow: '0 2px 6px rgba(37,99,235,0.4)', flexShrink: 0 }}>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                <rect x="4" y="3" width="16" height="16" rx="2" ry="2"></rect>
+                <path d="M4 11h16"></path>
+                <path d="M8 15h.01"></path>
+                <path d="M16 15h.01"></path>
+                <path d="M6 19v2"></path>
+                <path d="M18 19v2"></path>
+              </svg>
+            </div>
             <input
-              type="search"
+              type="text"
               className="search-input"
-              value={stopQuery}
-              onChange={(event) => handleInputChange(event.target.value, 'stop')}
-              onFocus={() => { setActiveField('stop'); if (stopQuery.trim().length >= 2) setShowSuggestions(true); }}
-              placeholder="Nombre de parada, calle o lugar"
-              aria-label="Buscar parada, calle o lugar"
-              aria-autocomplete="list"
-              aria-expanded={showSuggestions && activeField === 'stop'}
-              aria-controls="tusoria-search-suggestions"
-              autoComplete="off"
+              placeholder={isAdvancedMode ? "Hasta (Destino, Ej. Hospital)..." : "Buscar parada, lugar o destino en Soria..."}
+              value={destQuery}
+              onChange={(e) => handleInputChange(e.target.value, 'dest')}
+              onFocus={async () => {
+                setActiveInput('dest');
+                if (destQuery.trim().length >= 2) {
+                  const items = await getAutocompleteSuggestions(destQuery);
+                  setSuggestions(items);
+                  setShowDropdown(items.length > 0);
+                }
+              }}
             />
-            {stopQuery ? (
-              <button type="button" className="field-icon-button" onClick={handleClearStop} aria-label="Limpiar búsqueda">
-                <X size={17} aria-hidden="true" />
-              </button>
-            ) : (
-              <span className="search-field-hint">Paradas · lugares</span>
+            {destQuery && (
+              <button className="icon-btn-sm" onClick={handleClear}>Ô£ò</button>
             )}
           </div>
-        ) : (
-          <form className="route-search-form" onSubmit={handleRouteSearch}>
-            <div className="route-fields">
-              <div className="route-field-group">
-                <label className="route-field-label" htmlFor="route-origin">Desde</label>
-                <div className="route-input-wrap">
-                  <span className="route-point route-point-origin" aria-hidden="true" />
-                  <input
-                    id="route-origin"
-                    type="search"
-                    className="search-input"
-                    value={originQuery}
-                    onChange={(event) => handleInputChange(event.target.value, 'origin')}
-                    onFocus={() => { setActiveField('origin'); if (originQuery.trim().length >= 2) setShowSuggestions(true); }}
-                    placeholder="Dirección o parada de origen"
-                    aria-autocomplete="list"
-                    aria-expanded={showSuggestions && activeField === 'origin'}
-                    aria-controls="tusoria-search-suggestions"
-                    autoComplete="off"
-                  />
-                  {originQuery && (
-                    <button type="button" className="field-icon-button" onClick={() => { setOriginQuery(''); setOriginSelection(null); }} aria-label="Borrar origen">
-                      <X size={16} aria-hidden="true" />
-                    </button>
-                  )}
-                </div>
-                <button
-                  type="button"
-                  className="location-button"
-                  onClick={handleRequestLocation}
-                  disabled={isRequestingLocation}
-                  aria-label="Usar mi ubicación actual como origen"
+
+          <button
+            type="button"
+            className={`btn-chip-sm ${isAdvancedMode ? 'active' : ''}`}
+            onClick={() => setIsAdvancedMode(!isAdvancedMode)}
+            title="Calcular ruta desde otro origen"
+            style={{ marginLeft: 8 }}
+          >
+            {isAdvancedMode ? 'Simple' : '­ƒº¡ Desde/Hasta'}
+          </button>
+        </div>
+
+        {/* Origin field when in Advanced Mode */}
+        {isAdvancedMode && (
+          <div className="flex items-center gap-2" style={{ marginTop: 6, paddingTop: 6, borderTop: '1px solid var(--border-subtle)' }}>
+            <span style={{ fontSize: '1rem' }}>­ƒôì</span>
+            <input
+              type="text"
+              className="search-input"
+              placeholder={userLocation ? "Desde (Tu GPS actual u Origen)..." : "Desde (Ej. Mariano Granados u Origen)..."}
+              value={originQuery}
+              onChange={(e) => handleInputChange(e.target.value, 'origin')}
+              onFocus={async () => {
+                setActiveInput('origin');
+                if (originQuery.trim().length >= 2) {
+                  const items = await getAutocompleteSuggestions(originQuery);
+                  setSuggestions(items);
+                  setShowDropdown(items.length > 0);
+                }
+              }}
+            />
+            <button
+              type="button"
+              className="btn-chip-sm"
+              onClick={handleRequestLocation}
+              title="Obtener GPS actual"
+            >
+              ­ƒôì GPS
+            </button>
+            {originQuery && (
+              <button className="icon-btn-sm" onClick={() => setOriginQuery('')}>Ô£ò</button>
+            )}
+          </div>
+        )}
+
+        {/* Time Mode and Schedule Picker (Visible when routing) */}
+        {(destQuery.length > 1 || isAdvancedMode) && (
+          <div style={{ marginTop: 8, paddingTop: 8, borderTop: '1px solid var(--border-subtle)' }}>
+            {/* Mode selection chips */}
+            <div className="flex gap-1" style={{ marginBottom: timeMode !== 'now' ? 8 : 0 }}>
+              <button
+                type="button"
+                className={`btn-chip-sm ${timeMode === 'now' ? 'active' : ''}`}
+                style={{ flex: 1, textAlign: 'center', fontSize: '11px', padding: '4px 6px' }}
+                onClick={() => setTimeMode('now')}
+              >
+                ÔÅ▒´©Å Salir ahora
+              </button>
+              <button
+                type="button"
+                className={`btn-chip-sm ${timeMode === 'depart_at' ? 'active' : ''}`}
+                style={{ flex: 1, textAlign: 'center', fontSize: '11px', padding: '4px 6px' }}
+                onClick={() => setTimeMode('depart_at')}
+              >
+                ­ƒòÉ Salir a las...
+              </button>
+              <button
+                type="button"
+                className={`btn-chip-sm ${timeMode === 'arrive_by' ? 'active' : ''}`}
+                style={{ flex: 1, textAlign: 'center', fontSize: '11px', padding: '4px 6px' }}
+                onClick={() => setTimeMode('arrive_by')}
+              >
+                ­ƒÅü Llegar a las...
+              </button>
+            </div>
+
+            {/* Time & Day Picker if custom time selected */}
+            {timeMode !== 'now' && (
+              <div className="flex items-center gap-2" style={{ background: 'var(--bg-elevated)', padding: '6px 10px', borderRadius: '8px', border: '1px solid var(--border-subtle)' }}>
+                <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-secondary)' }}>
+                  {timeMode === 'depart_at' ? 'Salida:' : 'Llegada:'}
+                </span>
+                <input
+                  type="time"
+                  className="input text-xs"
+                  value={customTime}
+                  onChange={(e) => setCustomTime(e.target.value)}
+                  style={{
+                    background: 'var(--bg-surface)',
+                    color: 'var(--text-primary)',
+                    border: '1px solid var(--border-subtle)',
+                    borderRadius: '6px',
+                    padding: '3px 8px',
+                    fontWeight: 700,
+                    fontSize: '13px'
+                  }}
+                />
+                <select
+                  className="input text-xs"
+                  value={dayOption}
+                  onChange={(e) => setDayOption(e.target.value)}
+                  style={{
+                    background: 'var(--bg-surface)',
+                    color: 'var(--text-primary)',
+                    border: '1px solid var(--border-subtle)',
+                    borderRadius: '6px',
+                    padding: '3px 8px',
+                    fontWeight: 600
+                  }}
                 >
-                  {isRequestingLocation ? <LoaderCircle size={15} className="spinner" aria-hidden="true" /> : <Navigation size={15} aria-hidden="true" />}
-                  <span>{isRequestingLocation ? 'Obteniendo ubicación…' : 'Mi ubicación'}</span>
-                  {canUseRecentLocation && <span className="location-fresh-dot" aria-label="Ubicación reciente" />}
-                </button>
+                  <option value="today">Hoy</option>
+                  <option value="tomorrow">Ma├▒ana</option>
+                </select>
               </div>
-
-              <button type="button" className="swap-locations-button" onClick={handleSwapLocations} aria-label="Intercambiar origen y destino" title="Intercambiar origen y destino">
-                <ArrowDownUp size={17} aria-hidden="true" />
-              </button>
-
-              <div className="route-field-group">
-                <label className="route-field-label" htmlFor="route-destination">Hasta</label>
-                <div className="route-input-wrap">
-                  <span className="route-point route-point-destination" aria-hidden="true" />
-                  <input
-                    id="route-destination"
-                    type="search"
-                    className="search-input"
-                    value={destinationQuery}
-                    onChange={(event) => handleInputChange(event.target.value, 'destination')}
-                    onFocus={() => { setActiveField('destination'); if (destinationQuery.trim().length >= 2) setShowSuggestions(true); }}
-                    placeholder="Dirección, parada o lugar de destino"
-                    aria-autocomplete="list"
-                    aria-expanded={showSuggestions && activeField === 'destination'}
-                    aria-controls="tusoria-search-suggestions"
-                    autoComplete="off"
-                  />
-                  {destinationQuery && (
-                    <button type="button" className="field-icon-button" onClick={() => { setDestinationQuery(''); setDestinationSelection(null); }} aria-label="Borrar destino">
-                      <X size={16} aria-hidden="true" />
-                    </button>
-                  )}
-                </div>
-              </div>
-            </div>
-
-            <div className="route-search-options">
-              <div className="time-mode-switch" role="group" aria-label="Horario del trayecto">
-                <button type="button" className={timeMode === 'now' ? 'active' : ''} aria-pressed={timeMode === 'now'} onClick={() => setTimeMode('now')}>
-                  <Clock3 size={15} aria-hidden="true" /> Ahora
-                </button>
-                <button type="button" className={timeMode === 'depart_at' ? 'active' : ''} aria-pressed={timeMode === 'depart_at'} onClick={() => setTimeMode('depart_at')}>
-                  Salir a
-                </button>
-                <button type="button" className={timeMode === 'arrive_by' ? 'active' : ''} aria-pressed={timeMode === 'arrive_by'} onClick={() => setTimeMode('arrive_by')}>
-                  Llegar a
-                </button>
-              </div>
-
-              {timeMode !== 'now' && (
-                <div className="custom-time-fields">
-                  <label className="sr-only" htmlFor="route-time">Hora del trayecto</label>
-                  <input id="route-time" className="input time-input" type="time" value={timeValue} onChange={(event) => setTimeValue(event.target.value)} />
-                  <label className="sr-only" htmlFor="route-day">Día del trayecto</label>
-                  <select id="route-day" className="input day-input" value={dayOption} onChange={(event) => setDayOption(event.target.value)}>
-                    <option value="today">Hoy</option>
-                    <option value="tomorrow">Mañana</option>
-                  </select>
-                  <CalendarDays size={16} aria-hidden="true" className="time-calendar-icon" />
-                </div>
-              )}
-
-              <button type="submit" className="btn btn-primary route-submit-button" disabled={isSearchingRoute || !destinationQuery.trim()}>
-                {isSearchingRoute ? <LoaderCircle size={17} className="spinner" aria-hidden="true" /> : <Route size={17} aria-hidden="true" />}
-                <span>{isSearchingRoute ? 'Buscando ruta…' : 'Buscar trayecto'}</span>
-              </button>
-            </div>
-          </form>
+            )}
+          </div>
         )}
 
-        {error && (
-          <p className="search-feedback search-feedback-error" role="alert">
-            <AlertCircle size={16} aria-hidden="true" />
-            <span>{error}</span>
-          </p>
-        )}
-        {mode === 'stop' && geoPermission === 'denied' && (
-          <p className="search-helper">La ubicación está desactivada. Puedes buscar cualquier parada sin usar el GPS.</p>
+        {/* Action button if user has typed something or is in route mode */}
+        {(destQuery.length > 1 || isAdvancedMode) && (
+          <button
+            type="button"
+            className="btn btn-primary btn-sm"
+            style={{ marginTop: 8, width: '100%' }}
+            onClick={handleSearchRoute}
+            disabled={isSearching}
+          >
+            {isSearching ? 'Calculando rutas...' : (
+              timeMode === 'arrive_by'
+                ? `­ƒÅü Buscar ruta para llegar a las ${customTime}`
+                : timeMode === 'depart_at'
+                ? `­ƒòÉ Buscar ruta saliendo a las ${customTime}`
+                : '­ƒº¡ Calcular Ruta en Tiempo Real'
+            )}
+          </button>
         )}
       </div>
 
-      {showSuggestions && (
-        <div id="tusoria-search-suggestions" className="autocomplete-dropdown" role="listbox" aria-label="Sugerencias de búsqueda">
-          {isLoadingSuggestions ? (
-            <div className="autocomplete-state" role="status"><LoaderCircle size={17} className="spinner" aria-hidden="true" /> Buscando coincidencias…</div>
-          ) : suggestions.length > 0 ? suggestions.map((item) => (
-            <button
+      {/* Autocomplete Dropdown */}
+      {showDropdown && suggestions.length > 0 && (
+        <div className="autocomplete-dropdown card">
+          {suggestions.map((item) => (
+            <div
               key={item.id}
-              type="button"
               className="autocomplete-item"
-              role="option"
-              aria-selected="false"
               onClick={() => handleSelectSuggestion(item)}
             >
-              <span className="autocomplete-icon">{getSuggestionIcon(item)}</span>
-              <span className="autocomplete-copy">
-                <span className="autocomplete-title">{item.name}</span>
-                <span className="autocomplete-subtitle">{item.subtitle}</span>
-              </span>
-              <span className="autocomplete-action">Seleccionar</span>
-            </button>
-          )) : (
-            <div className="autocomplete-state">No encontramos coincidencias. Prueba con otra búsqueda.</div>
-          )}
+              <span className="autocomplete-icon">{item.icon}</span>
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div className="autocomplete-title">{item.name}</div>
+                <div className="autocomplete-subtitle">{item.subtitle}</div>
+              </div>
+            </div>
+          ))}
         </div>
       )}
-
-      {mode === 'route' && !originQuery && isFreshLocation(userLocation) && (
-        <p className="search-helper route-location-hint">
-          <MapPin size={14} aria-hidden="true" /> Se usará tu ubicación solicitada hace menos de 5 minutos.
-        </p>
-      )}
-    </section>
+    </div>
   );
 }

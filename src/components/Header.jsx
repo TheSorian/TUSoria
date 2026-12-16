@@ -1,83 +1,63 @@
-import React, { useEffect, useState } from 'react';
-import { Bell, BusFront, CircleAlert, Download, Radio } from 'lucide-react';
+import React, { useState, useEffect } from 'react';
 
-function formatRelativeTime(timestamp) {
-  if (!timestamp) return '';
-  const seconds = Math.max(0, Math.floor((Date.now() - timestamp) / 1000));
-  if (seconds < 60) return 'actualizado ahora';
-  const minutes = Math.floor(seconds / 60);
-  if (minutes < 60) return `actualizado hace ${minutes} min`;
-  const hours = Math.floor(minutes / 60);
-  return `actualizado hace ${hours} h`;
-}
-
-function getStatus(liveStatus) {
-  if (liveStatus.isLoading && !liveStatus.lastUpdated) return { label: 'Conectando', tone: 'loading' };
-  if (liveStatus.error && !liveStatus.lastUpdated) return { label: 'Sin conexión', tone: 'offline' };
-  if (liveStatus.isDead) return { label: 'Datos en pausa', tone: 'offline' };
-  if (liveStatus.error) return { label: 'Datos guardados', tone: 'warning' };
-  if (liveStatus.isStale) return { label: 'Datos desactualizados', tone: 'warning' };
-  return { label: 'Servicio en línea', tone: 'online' };
-}
-
-export default function Header({ activeTab, alertsCount = 0, onOpenAlerts, liveStatus = {} }) {
+export default function Header({ alertsCount, geoPermission }) {
   const [deferredPrompt, setDeferredPrompt] = useState(null);
-  const status = getStatus(liveStatus);
-  const relativeTime = formatRelativeTime(liveStatus.lastUpdated);
 
   useEffect(() => {
-    const handler = event => {
-      event.preventDefault();
-      setDeferredPrompt(event);
-    };
+    const handler = (e) => { e.preventDefault(); setDeferredPrompt(e); };
     window.addEventListener('beforeinstallprompt', handler);
     return () => window.removeEventListener('beforeinstallprompt', handler);
   }, []);
 
-  const handleInstall = async () => {
-    if (!deferredPrompt) return;
-    await deferredPrompt.prompt();
-    setDeferredPrompt(null);
+  const handleInstall = () => {
+    if (deferredPrompt) {
+      deferredPrompt.prompt();
+      deferredPrompt.userChoice.then(() => setDeferredPrompt(null));
+    }
   };
 
   return (
     <header className="app-header">
-      <a className="brand" href="/" aria-label="TUSoria, inicio">
-        <span className="brand-icon"><BusFront size={22} strokeWidth={2.25} aria-hidden="true" /></span>
-        <span className="brand-text">
-          <strong>TUSoria</strong>
-          <span>Transporte urbano de Soria</span>
-        </span>
-      </a>
-
-      <div className="header-context" aria-live="polite">
-        <span className={`service-status status-${status.tone}`} role="status" aria-label={status.label} title={status.label}>
-          {status.tone === 'warning' || status.tone === 'offline'
-            ? <CircleAlert size={15} aria-hidden="true" />
-            : <Radio size={15} aria-hidden="true" />}
-          <span>{status.label}</span>
-        </span>
-        {relativeTime && <span className="header-updated">{relativeTime}</span>}
-        {liveStatus.error && <span className="header-error-message">No se pudo actualizar el mapa en vivo.</span>}
+      <div className="brand">
+        <div className="brand-icon">­ƒÜî</div>
+        <div className="brand-text">
+          <h1>Soria<span>Bus</span> <span className="live-badge">En Vivo</span></h1>
+          <p>Autobuses urbanos de Soria y Las Camaretas</p>
+        </div>
       </div>
-
       <div className="header-actions">
+        {geoPermission === 'granted' && (
+          <span style={{
+            fontSize: 10,
+            fontWeight: 600,
+            color: 'var(--green)',
+            background: 'var(--green-soft)',
+            padding: '3px 7px',
+            borderRadius: 6,
+            border: '1px solid rgba(34,197,94,0.2)'
+          }}>
+            ­ƒôì GPS Activo
+          </span>
+        )}
+        {alertsCount > 0 && (
+          <span style={{
+            fontSize: 11,
+            fontWeight: 600,
+            color: 'var(--amber)',
+            background: 'var(--amber-soft)',
+            padding: '4px 8px',
+            borderRadius: 6,
+            border: '1px solid rgba(245,158,11,0.2)'
+          }}>
+            ÔÜá´©Å {alertsCount} aviso{alertsCount > 1 ? 's' : ''}
+          </span>
+        )}
         {deferredPrompt && (
-          <button type="button" className="header-install-button" onClick={handleInstall}>
-            <Download size={16} aria-hidden="true" />
-            <span>Instalar</span>
+          <button className="btn-primary" onClick={handleInstall}
+            style={{ padding: '6px 12px', fontSize: 11, borderRadius: 8 }}>
+            ­ƒô▓ Instalar
           </button>
         )}
-        <button
-          type="button"
-          className={`header-alerts-button ${activeTab === 'alerts' ? 'active' : ''}`}
-          onClick={onOpenAlerts}
-          aria-label={alertsCount ? `${alertsCount} avisos del servicio` : 'Avisos del servicio'}
-        >
-          <Bell size={17} aria-hidden="true" />
-          <span className="header-alerts-label">Avisos</span>
-          {alertsCount > 0 && <span className="header-alert-count">{alertsCount}</span>}
-        </button>
       </div>
     </header>
   );
