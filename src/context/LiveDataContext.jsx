@@ -1,60 +1,108 @@
-import React, { createContext, useContext, useEffect, useState, useRef, useCallback } from 'react';
+import React, { useEffect, useState, useRef, useCallback } from 'react';
 import { getAllLiveBuses, fetchStopETAs } from '../services/avanzaApi';
+import { INITIAL_LIVE_DATA_STATE, LiveDataContext } from './LiveDataContextInstance.js';
+import {
+  DEAD_THRESHOLD_MS,
+  ETA_CACHE_TTL_MS,
+  INITIAL_POLL_MS,
+  STALE_THRESHOLD_MS,
+  nextLivePollDelay,
+  shouldPollLiveData
+} from './liveDataPolicy.js';
 
-const LiveDataContext = createContext({ 
-  liveBuses: [],
-  lastUpdated: 0,
-  isLoading: false,
-  error: null,
-  isStale: true,
-  isDead: true,
-  getStopETAs: async () => []
-});
+function getVisibilityState() {
+  return typeof document === 'undefined' ? 'visible' : document.visibilityState;
+}
 
-const INITIAL_POLL_MS = 8000;
-const MAX_POLL_MS = 60000;
-const STALE_THRESHOLD_MS = 25000;
-const DEAD_THRESHOLD_MS = 120000;
-const ETA_CACHE_TTL_MS = 15000;
+function isBrowserOnline() {
+  return typeof navigator === 'undefined' || navigator.onLine !== false;
+}
 
-export function LiveDataProvider({ children }) {
-  const [state, setState] = useState({
-    liveBuses: [],
-    lastUpdated: 0,
-    isLoading: true,
-    error: null,
-    isStale: true,
-    isDead: true
-  });
+function makeAbortError() {
+  const error = new Error('La consulta de datos en vivo se ha cancelado.');
+  error.name = 'AbortError';
+  return error;
+}
 
+export function LiveDataProvider({ children, enabled = true }) {
+  const [state, setState] = useState(INITIAL_LIVE_DATA_STATE);
   const stateRef = useRef(state);
   const etasCacheRef = useRef({});
   const pendingEtasRef = useRef({});
 
-  // Sync state to ref for use in unmounted closures or getStopETAs
   useEffect(() => {
     stateRef.current = state;
   }, [state]);
 
   useEffect(() => {
-    let mounted = true;
+    if (!enabled) {
+      setState(previous => ({
+        ...previous,
+        isLoading: false,
+        error: null,
+        isStale: true,
+        isDead: true
+      }));
+      return undefined;
+    }
+
+    let active = true;
     let timerId = null;
-    let currentBackoff = INITIAL_POLL_MS;
+    let requestController = null;
+    let requestInFlight = false;
+    let currentDelay = INITIAL_POLL_MS;
 
-    async function poll() {
-      if (!mounted) return;
-      
-      setState(prev => ({ ...prev, isLoading: true }));
-      
+    const isRunnable = () => shouldPollLiveData(enabled, getVisibilityState(), isBrowserOnline());
+    const clearScheduledPoll = () => {
+      if (timerId !== null) {
+        clearTimeout(timerId);
+        timerId = null;
+      }
+    };
+
+    const markPaused = () => {
+      if (!active) return;
+      setState(previous => ({
+        ...previous,
+        isLoading: false,
+        error: null,
+        isStale: true,
+        isDead: true
+      }));
+    };
+
+    const schedulePoll = (delay) => {
+      clearScheduledPoll();
+      if (!active) return;
+      if (!isRunnable()) {
+        markPaused();
+        return;
+      }
+      timerId = setTimeout(() => {
+        timerId = null;
+        void poll();
+      }, delay);
+    };
+
+    const poll = async () => {
+      if (!active || requestInFlight) return;
+      if (!isRunnable()) {
+        markPaused();
+        return;
+      }
+
+      requestInFlight = true;
+      const controller = new AbortController();
+      requestController = controller;
+      setState(previous => ({ ...previous, isLoading: true }));
+
       try {
-        const buses = await getAllLiveBuses();
-        if (!mounted) return;
+        const buses = await getAllLiveBuses({ signal: controller.signal });
+        if (!active || controller.signal.aborted) throw makeAbortError();
 
-        // Reset backoff on success
-        currentBackoff = INITIAL_POLL_MS;
-        
-        setState(prev => ({
-          ...prev,
+        currentDelay = nextLivePollDelay(currentDelay, true);
+        setState(previous => ({
+          ...previous,
           liveBuses: buses,
           lastUpdated: Date.now(),
           isLoading: false,
@@ -62,67 +110,95 @@ export function LiveDataProvider({ children }) {
           isStale: false,
           isDead: false
         }));
-      } catch (err) {
-        if (!mounted) return;
+      } catch (error) {
+        if (!active || error?.name === 'AbortError') return;
 
-        // Increase backoff: 8s -> 12s -> 20s -> 30s -> 60s
-        if (currentBackoff === 8000) currentBackoff = 12000;
-        else if (currentBackoff === 12000) currentBackoff = 20000;
-        else if (currentBackoff === 20000) currentBackoff = 30000;
-        else if (currentBackoff >= 30000) currentBackoff = MAX_POLL_MS;
-
+        currentDelay = nextLivePollDelay(currentDelay, false);
         const timeSinceUpdate = Date.now() - stateRef.current.lastUpdated;
-        const isNowStale = timeSinceUpdate > STALE_THRESHOLD_MS;
-        const isNowDead = timeSinceUpdate > DEAD_THRESHOLD_MS;
-        
-        setState(prev => ({
-          ...prev,
+        setState(previous => ({
+          ...previous,
           isLoading: false,
-          error: err,
-          isStale: isNowStale,
-          isDead: isNowDead
+          error,
+          isStale: timeSinceUpdate > STALE_THRESHOLD_MS,
+          isDead: !previous.lastUpdated || timeSinceUpdate > DEAD_THRESHOLD_MS
         }));
+      } finally {
+        requestInFlight = false;
+        if (requestController === controller) requestController = null;
+        if (active) {
+          if (isRunnable()) schedulePoll(currentDelay);
+          else if (isBrowserOnline()) markPaused();
+        }
       }
+    };
 
-      timerId = setTimeout(poll, currentBackoff);
+    const handleVisibilityChange = () => {
+      if (getVisibilityState() === 'hidden') {
+        clearScheduledPoll();
+        requestController?.abort();
+        markPaused();
+      } else {
+        void poll();
+      }
+    };
+
+    const handleOffline = () => {
+      clearScheduledPoll();
+      requestController?.abort();
+      if (!active) return;
+      const timeSinceUpdate = Date.now() - stateRef.current.lastUpdated;
+      setState(previous => ({
+        ...previous,
+        isLoading: false,
+        error: new Error('Sin conexión a Internet. Se reintentará al recuperar la conexión.'),
+        isStale: true,
+        isDead: !previous.lastUpdated || timeSinceUpdate > DEAD_THRESHOLD_MS
+      }));
+    };
+
+    const handleOnline = () => {
+      void poll();
+    };
+
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', handleVisibilityChange);
+    }
+    if (typeof window !== 'undefined') {
+      window.addEventListener('offline', handleOffline);
+      window.addEventListener('online', handleOnline);
     }
 
-    poll();
+    if (isRunnable()) void poll();
+    else if (isBrowserOnline()) markPaused();
+    else handleOffline();
 
     return () => {
-      mounted = false;
-      if (timerId) clearTimeout(timerId);
+      active = false;
+      clearScheduledPoll();
+      requestController?.abort();
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', handleVisibilityChange);
+      }
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('offline', handleOffline);
+        window.removeEventListener('online', handleOnline);
+      }
     };
-  }, []);
+  }, [enabled]);
 
   const getStopETAs = useCallback(async (stopId) => {
     const key = String(stopId);
     const now = Date.now();
-
-    // 1. Check if cached and within TTL (15 seconds)
     const cached = etasCacheRef.current[key];
-    if (cached && (now - cached.timestamp < ETA_CACHE_TTL_MS)) {
-      return cached.data;
-    }
+    if (cached && now - cached.timestamp < ETA_CACHE_TTL_MS) return cached.data;
+    if (pendingEtasRef.current[key]) return pendingEtasRef.current[key];
 
-    // 2. Check if a fetch for this stop is already in-flight (Promise Locking)
-    if (pendingEtasRef.current[key]) {
-      return pendingEtasRef.current[key];
-    }
-
-    // 3. Initiate fetch using the full unconstrained hierarchy
     const fetchPromise = (async () => {
       try {
         const timeSinceLastUpdate = Date.now() - stateRef.current.lastUpdated;
-        const isDead = timeSinceLastUpdate > DEAD_THRESHOLD_MS;
-        const liveSnapshot = isDead ? [] : stateRef.current.liveBuses;
-
+        const liveSnapshot = timeSinceLastUpdate > DEAD_THRESHOLD_MS ? [] : stateRef.current.liveBuses;
         const data = await fetchStopETAs(key, { liveBuses: liveSnapshot });
-        
-        etasCacheRef.current[key] = {
-          data,
-          timestamp: Date.now()
-        };
+        etasCacheRef.current[key] = { data, timestamp: Date.now() };
         return data;
       } catch (error) {
         console.warn(`[LiveDataContext] Failed to fetch ETAs for stop ${key}:`, error);
@@ -141,8 +217,4 @@ export function LiveDataProvider({ children }) {
       {children}
     </LiveDataContext.Provider>
   );
-}
-
-export function useLiveData() {
-  return useContext(LiveDataContext);
 }

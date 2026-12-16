@@ -2,7 +2,8 @@ import React, { useEffect, useRef, useState } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { SORIA_ALL_STOPS as DEFAULT_STOPS, REAL_LINE_POLYLINES } from '../data/soriaLinesData';
-import { useLiveData } from '../context/LiveDataContext';
+import { useLiveData } from '../context/useLiveData.js';
+import { matchesAnyExactLineFilter, matchesExactLineFilter } from '../utils/lineFilters';
 
 const LINES = ['L1', 'L2', 'L3', 'L4', 'L4E', 'C', 'EX', 'LC'];
 
@@ -265,8 +266,7 @@ export default function MapView({ onSelectStop, activeRoute, userLocation, selec
 
     // Mark lastSeen time and update target position for incoming live buses
     liveBuses.forEach(b => {
-      const lineFilter = selectedLineFilter ? selectedLineFilter.replace('E','') : null;
-      if (lineFilter && !b.line.includes(lineFilter)) {
+      if (!matchesExactLineFilter(b.line, selectedLineFilter)) {
         if (currentMap.has(b.id)) {
           busesLayerRef.current.removeLayer(currentMap.get(b.id).marker);
           currentMap.delete(b.id);
@@ -413,7 +413,7 @@ export default function MapView({ onSelectStop, activeRoute, userLocation, selec
     });
 
     sortedLineCodes.forEach(lineCode => {
-      if (selectedLineFilter && lineCode !== selectedLineFilter) return;
+      if (!matchesExactLineFilter(lineCode, selectedLineFilter)) return;
 
       let polylineArrays = REAL_LINE_POLYLINES[lineCode] || [];
       const color = LINE_COLORS[lineCode] || '#3b82f6';
@@ -438,7 +438,7 @@ export default function MapView({ onSelectStop, activeRoute, userLocation, selec
     
     // 3. Draw stops (Colored rounded square badge with white border & vector bus icon)
     DEFAULT_STOPS.forEach(stop => {
-      if (selectedLineFilter && !stop.lines.includes(selectedLineFilter)) return;
+      if (!matchesAnyExactLineFilter(stop.lines, selectedLineFilter)) return;
       
       const isLcStop = stop.lines.includes('LC');
       const bgColor = isLcStop ? '#d4af37' : '#1a4b8c';
@@ -668,7 +668,7 @@ export default function MapView({ onSelectStop, activeRoute, userLocation, selec
       if (boundsPoints.length > 0) {
         try {
           map.fitBounds(boundsPoints, { padding: [60, 60] });
-        } catch (_err) {
+        } catch {
           // ignore fitBounds on unmounted map
         }
       }
@@ -688,7 +688,9 @@ export default function MapView({ onSelectStop, activeRoute, userLocation, selec
       {/* Floating Line Chips Filter */}
       <div className="map-float-controls no-scrollbar">
         <button
+          type="button"
           className={`map-line-chip ${selectedLineFilter === null ? 'active' : ''}`}
+          aria-pressed={selectedLineFilter === null}
           onClick={() => setSelectedLineFilter(null)}
         >
           Todas
@@ -696,7 +698,9 @@ export default function MapView({ onSelectStop, activeRoute, userLocation, selec
         {LINES.map(line => (
           <button
             key={line}
+            type="button"
             className={`map-line-chip ${selectedLineFilter === line ? 'active' : ''}`}
+            aria-pressed={selectedLineFilter === line}
             onClick={() => setSelectedLineFilter(line)}
           >
             <span className="dot" style={{ background: LINE_COLORS[line] }} />

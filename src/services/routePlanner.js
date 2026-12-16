@@ -3,7 +3,7 @@ import { SORIA_ALL_STOPS } from '../data/soriaLinesData';
 import { AVANZA_FULL_SCHEDULES } from '../data/avanzaSchedules';
 import { TOPOLOGY_MAP } from '../data/topologyMap';
 import { findMatchingStopInSchedule } from '../utils/stopMatcher';
-import { fetchStopETAs, isLineActiveToday } from './avanzaApi';
+import { isLineActiveToday } from './avanzaApi';
 import { routeDistanceBetweenStops } from './etaEngine';
 
 export function calculateDistanceMeters(lat1, lon1, lat2, lon2) {
@@ -190,17 +190,17 @@ export async function getNextDepartureInfo(
 
   const currentMinutes = date.getHours() * 60 + date.getMinutes();
   const targetMinMinutes = minDepartureMinutes ?? currentMinutes;
-  const isTargetingNow = Math.abs(targetMinMinutes - currentMinutes) <= 15;
+  const today = new Date();
+  const isSameServiceDay = date.getFullYear() === today.getFullYear() &&
+    date.getMonth() === today.getMonth() &&
+    date.getDate() === today.getDate();
+  const isTargetingNow = isSameServiceDay && Math.abs(targetMinMinutes - currentMinutes) <= 15;
 
-  // 1. Try Real-Time SAE API if departure is near the current moment
-  if (isTargetingNow) {
+  // Live arrivals are only queried for an explicit live-mode caller on today's service day.
+  // Scheduled planning deliberately passes no callback and must never trigger a hidden request.
+  if (isTargetingNow && typeof getStopETAs === 'function') {
     try {
-      let etas = [];
-      if (getStopETAs) {
-        etas = await getStopETAs(stopId);
-      } else {
-        etas = await fetchStopETAs(stopId);
-      }
+      const etas = await getStopETAs(stopId);
       
       if (etas && etas.length > 0) {
         const matchingBus = etas.find(b => b.lineCode === lineCode || b.desBusLine === lineCode);
@@ -264,7 +264,7 @@ export async function getNextDepartureInfo(
           tripMin: bestTripMin,
           isRealTime: false,
           isStarred,
-          label: `Horario oficial: ${bestNext}${isStarred ? ' (*Calaverón/Polígono)' : ''}`
+          label: `Horario de referencia: ${bestNext}${isStarred ? ' (*Calaverón/Polígono)' : ''}`
         };
       }
     }
@@ -305,7 +305,7 @@ export async function getNextDepartureInfo(
         tripMin,
         isRealTime: false,
         isStarred: false,
-        label: `Horario oficial Camaretas: ${bestDep}`
+        label: `Horario de referencia Camaretas: ${bestDep}`
       };
     }
   }
@@ -369,85 +369,109 @@ export async function getNextDepartureInfo(
 }
 
 /**
- * Multi-provider Geocode text query using CartoCiudad (IGN) + ArcGIS + Nominatim fallback
+ * Multi-provider geocoding. A failed lookup stays failed; never invent a coordinate.
  */
+function isValidCoordinate(lat, lng) {
+  const parsedLat = Number(lat);
+  const parsedLng = Number(lng);
+  return Number.isFinite(parsedLat) && Number.isFinite(parsedLng) &&
+    parsedLat >= -90 && parsedLat <= 90 && parsedLng >= -180 && parsedLng <= 180 &&
+    !(parsedLat === 0 && parsedLng === 0);
+}
+
+function isSoriaArea(lat, lng) {
+  return isValidCoordinate(lat, lng) &&
+    Number(lat) >= 41.55 && Number(lat) <= 41.95 &&
+    Number(lng) >= -2.8 && Number(lng) <= -2.1;
+}
+
+function normalizeGeocodeResult(name, lat, lng) {
+  const parsedLat = Number(lat);
+  const parsedLng = Number(lng);
+  if (!isSoriaArea(parsedLat, parsedLng)) return null;
+  return { name: String(name || 'Ubicación'), lat: parsedLat, lng: parsedLng };
+}
+
+async function fetchWithTimeout(url, options = {}, timeoutMs = 8000) {
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...options, signal: controller.signal });
+  } finally {
+    clearTimeout(timeoutId);
+  }
+}
+
 export async function geocodeQuery(query, userLocation = null) {
   if (!query) return null;
 
-  if (typeof query === 'object' && query.lat && query.lng) {
-    return query;
+  if (typeof query === 'object') {
+    if (isValidCoordinate(query.lat, query.lng)) {
+      return { ...query, lat: Number(query.lat), lng: Number(query.lng) };
+    }
+    query = query.name || '';
+  }
+  if (typeof query !== 'string' || !query.trim()) return null;
+
+  const clean = query.toLowerCase().trim();
+  if ((clean.includes('mi ubicación') || clean.includes('ubicación actual') || clean.includes('gps')) &&
+      userLocation && isValidCoordinate(userLocation.lat, userLocation.lng)) {
+    return {
+      name: 'Tu ubicación actual',
+      lat: Number(userLocation.lat),
+      lng: Number(userLocation.lng)
+    };
   }
 
-  const clean = String(query).toLowerCase().trim();
+  const placeMatch = SORIA_KEY_PLACES.find(place => place.name.toLowerCase().includes(clean));
+  if (placeMatch && isValidCoordinate(placeMatch.lat, placeMatch.lng)) return placeMatch;
 
-  if ((clean.includes("mi ubicación") || clean.includes("ubicación actual") || clean.includes("gps")) && userLocation) {
-    return { name: "Tu Ubicación Actual", lat: userLocation.lat, lng: userLocation.lng };
-  }
-
-  const placeMatch = SORIA_KEY_PLACES.find(p => p.name.toLowerCase().includes(clean));
-  if (placeMatch) return { name: placeMatch.name, lat: placeMatch.lat, lng: placeMatch.lng };
-
-  const stopMatch = SORIA_ALL_STOPS.find(s => s.name.toLowerCase().includes(clean));
-  if (stopMatch) return { name: stopMatch.name, lat: stopMatch.lat, lng: stopMatch.lng };
+  const stopMatch = SORIA_ALL_STOPS.find(stop => stop.name.toLowerCase().includes(clean));
+  if (stopMatch && isValidCoordinate(stopMatch.lat, stopMatch.lng)) return stopMatch;
 
   // 1. CartoCiudad (IGN)
   try {
-    const url = `https://www.cartociudad.es/geocoder/api/geocoder/find?q=${encodeURIComponent(query + ' Soria')}`;
-    const response = await fetch(url);
+    const url = `https://www.cartociudad.es/geocoder/api/geocoder/find?q=${encodeURIComponent(`${query} Soria`)}`;
+    const response = await fetchWithTimeout(url);
     if (response.ok) {
-      const text = await response.text();
-      if (text && text.trim().length > 0) {
-        const data = JSON.parse(text);
-        if (data && data.lat && data.lng) {
-          return {
-            name: data.address || query,
-            lat: parseFloat(data.lat),
-            lng: parseFloat(data.lng)
-          };
-        }
-      }
+      const data = await response.json();
+      const result = normalizeGeocodeResult(data?.address || query, data?.lat, data?.lng);
+      if (result) return result;
     }
   } catch (error) {
-    console.warn("CartoCiudad Geocoding failed:", error);
+    console.warn('CartoCiudad Geocoding failed:', error);
   }
 
   // 2. ArcGIS
   try {
-    const url = `https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/findAddressCandidates?SingleLine=${encodeURIComponent(query + ' Soria')}&countryCode=ESP&searchExtent=-2.53,41.73,-2.42,41.80&f=json`;
-    const response = await fetch(url);
+    const url = `https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/findAddressCandidates?SingleLine=${encodeURIComponent(`${query} Soria`)}&countryCode=ESP&searchExtent=-2.53,41.73,-2.42,41.80&f=json`;
+    const response = await fetchWithTimeout(url);
     if (response.ok) {
       const data = await response.json();
-      if (data.candidates && data.candidates.length > 0) {
-        const cand = data.candidates[0];
-        return {
-          name: cand.address || query,
-          lat: cand.location.y,
-          lng: cand.location.x
-        };
+      for (const candidate of data.candidates || []) {
+        const result = normalizeGeocodeResult(candidate.address || query, candidate.location?.y, candidate.location?.x);
+        if (result) return result;
       }
     }
   } catch (error) {
-    console.warn("ArcGIS Geocoding failed:", error);
+    console.warn('ArcGIS Geocoding failed:', error);
   }
 
   // 3. Nominatim
   try {
     const url = `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(query)}&city=Soria&countrycodes=es&limit=1`;
-    const response = await fetch(url, { headers: { 'Accept-Language': 'es' }});
-    const data = await response.json();
-    if (data && data.length > 0) {
-      const displayName = data[0].display_name.split(',')[0].trim();
-      return {
-        name: displayName,
-        lat: parseFloat(data[0].lat),
-        lng: parseFloat(data[0].lon)
-      };
+    const response = await fetchWithTimeout(url, { headers: { 'Accept-Language': 'es' }});
+    if (response.ok) {
+      const data = await response.json();
+      const first = Array.isArray(data) ? data[0] : null;
+      const result = normalizeGeocodeResult(first?.display_name?.split(',')[0]?.trim() || query, first?.lat, first?.lon);
+      if (result) return result;
     }
   } catch (error) {
-    console.warn("Nominatim Geocoding failed:", error);
+    console.warn('Nominatim Geocoding failed:', error);
   }
 
-  return { name: query, lat: 41.7638, lng: -2.4687 };
+  return null;
 }
 
 export function findNearestStop(lat, lng) {
@@ -466,12 +490,12 @@ export function findNearestStop(lat, lng) {
 }
 
 export async function getAutocompleteSuggestions(query) {
-  if (!query || query.trim().length < 2) return [];
+  if (!query || typeof query !== 'string' || query.trim().length < 2) return [];
   const clean = query.toLowerCase().trim();
   const results = [];
 
   SORIA_ALL_STOPS.forEach(stop => {
-    if (stop.name.toLowerCase().includes(clean) || stop.lines.some(l => l.toLowerCase() === clean)) {
+    if (stop.name.toLowerCase().includes(clean) || stop.lines.some(line => line.toLowerCase() === clean)) {
       results.push({
         id: `stop-${stop.id}`,
         name: stop.name,
@@ -500,56 +524,53 @@ export async function getAutocompleteSuggestions(query) {
     }
   });
 
-  try {
-    const url = `https://www.cartociudad.es/geocoder/api/geocoder/candidates?q=${encodeURIComponent(query + ' Soria')}&limit=4`;
-    const response = await fetch(url);
-    if (response.ok) {
-      const data = await response.json();
-      if (Array.isArray(data)) {
-        data.forEach(item => {
-          if (!results.some(r => r.name.toLowerCase() === item.address.toLowerCase())) {
-            results.push({
-              id: `carto-${item.id || item.address}`,
-              name: item.address,
-              type: 'carto',
-              icon: item.type === 'callejero' ? '🗺️' : '📍',
-              subtitle: `${item.poblacion || 'Soria'} (CartoCiudad IGN)`,
-              lat: item.lat || 0,
-              lng: item.lng || 0
-            });
-          }
-        });
-      }
-    }
-  } catch (error) {
-    console.warn("CartoCiudad autocomplete candidates error:", error);
+  const cartoUrl = `https://www.cartociudad.es/geocoder/api/geocoder/candidates?q=${encodeURIComponent(`${query} Soria`)}&limit=4`;
+  const arcgisUrl = `https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/suggest?text=${encodeURIComponent(`${query} Soria`)}&searchExtent=-2.53,41.73,-2.42,41.80&countryCode=ESP&f=json`;
+  const [cartoResult, arcgisResult] = await Promise.allSettled([
+    fetchWithTimeout(cartoUrl, {}, 3500).then(response => response.ok ? response.json() : []),
+    fetchWithTimeout(arcgisUrl, {}, 3500).then(response => response.ok ? response.json() : {})
+  ]);
+
+  if (cartoResult.status === 'fulfilled' && Array.isArray(cartoResult.value)) {
+    cartoResult.value.forEach(item => {
+      if (!item || typeof item.address !== 'string') return;
+      const located = normalizeGeocodeResult(item.address, item.lat, item.lng);
+      if (!located || results.some(result => result.name.toLowerCase() === located.name.toLowerCase())) return;
+      results.push({
+        id: `carto-${item.id || item.address}`,
+        name: located.name,
+        type: 'carto',
+        icon: item.type === 'callejero' ? '🗺️' : '📍',
+        subtitle: `${item.poblacion || 'Soria'} (CartoCiudad IGN)`,
+        lat: located.lat,
+        lng: located.lng
+      });
+    });
+  } else if (cartoResult.status === 'rejected') {
+    console.warn('CartoCiudad autocomplete candidates unavailable:', cartoResult.reason);
   }
 
-  try {
-    const url = `https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/suggest?text=${encodeURIComponent(query + ' Soria')}&searchExtent=-2.53,41.73,-2.42,41.80&countryCode=ESP&f=json`;
-    const response = await fetch(url);
-    if (response.ok) {
-      const data = await response.json();
-      if (data.suggestions && Array.isArray(data.suggestions)) {
-        data.suggestions.forEach(item => {
-          const shortName = item.text.split(',')[0].trim();
-          if (!results.some(r => r.name.toLowerCase() === shortName.toLowerCase())) {
-            results.push({
-              id: `arcgis-${item.magicKey || item.text}`,
-              name: shortName,
-              type: 'arcgis',
-              icon: '🌐',
-              subtitle: `${item.text.split(',').slice(1, 3).join(',').trim() || 'Soria'} (ArcGIS)`,
-              magicKey: item.magicKey,
-              lat: 0,
-              lng: 0
-            });
-          }
-        });
-      }
-    }
-  } catch (error) {
-    console.warn("ArcGIS suggest error:", error);
+  const arcgisSuggestions = arcgisResult.status === 'fulfilled' && Array.isArray(arcgisResult.value?.suggestions)
+    ? arcgisResult.value.suggestions
+    : [];
+  arcgisSuggestions.forEach(item => {
+    if (typeof item?.text !== 'string') return;
+    const shortName = item.text.split(',')[0].trim();
+    if (!shortName || results.some(result => result.name.toLowerCase() === shortName.toLowerCase())) return;
+    results.push({
+      id: `arcgis-${item.magicKey || item.text}`,
+      name: shortName,
+      type: 'arcgis',
+      icon: '🌐',
+      subtitle: `${item.text.split(',').slice(1, 3).join(',').trim() || 'Soria'} (ArcGIS)`,
+      magicKey: item.magicKey,
+      lat: null,
+      lng: null
+    });
+  });
+
+  if (arcgisResult.status === 'rejected') {
+    console.warn('ArcGIS autocomplete suggestions unavailable:', arcgisResult.reason);
   }
 
   return results.slice(0, 10);
@@ -641,7 +662,7 @@ export function getArrivalTripInfo(
             alightTripMin,
             rideMin,
             isStarred,
-            label: `Horario oficial: ${tBoard} ➔ ${tAlight}${isStarred ? ' (*Calaverón/Polígono)' : ''}`
+            label: `Horario de referencia: ${tBoard} ➔ ${tAlight}${isStarred ? ' (*Calaverón/Polígono)' : ''}`
           };
         }
       }
@@ -708,13 +729,15 @@ export async function planAddressRoute(
     targetTimeStr = formatMinutesToTimeString(targetTimeMinutes);
   }
 
-  const originGeo = typeof originQuery === 'object' && originQuery.lat 
-    ? originQuery 
-    : (await geocodeQuery(originQuery, userLocation) || { name: originQuery || 'Origen', lat: 41.7638, lng: -2.4687 });
+  const originGeo = await geocodeQuery(originQuery, userLocation);
+  if (!originGeo) {
+    throw new Error(`No se pudo localizar el origen «${typeof originQuery === 'string' ? originQuery : originQuery?.name || 'indicado'}». Elige una sugerencia o prueba otra dirección.`);
+  }
 
-  const destGeo = typeof destQuery === 'object' && destQuery.lat 
-    ? destQuery 
-    : (await geocodeQuery(destQuery, userLocation) || { name: destQuery || 'Destino', lat: 41.7588, lng: -2.4721 });
+  const destGeo = await geocodeQuery(destQuery, userLocation);
+  if (!destGeo) {
+    throw new Error(`No se pudo localizar el destino «${typeof destQuery === 'string' ? destQuery : destQuery?.name || 'indicado'}». Elige una sugerencia o prueba otra dirección.`);
+  }
 
   const directDistance = calculateDistanceMeters(originGeo.lat, originGeo.lng, destGeo.lat, destGeo.lng);
   

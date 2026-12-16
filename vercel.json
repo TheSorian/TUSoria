@@ -6,5 +6,19 @@
     "api/eta.js": {
       "includeFiles": "certs/**"
     }
-  }
+  },
+  "rewrites": [
+    {
+      "source": "/admin",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/admin/",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/admin/avisos",
+      "destination": "/index.html"
+    }
+  ]
 }

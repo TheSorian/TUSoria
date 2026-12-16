@@ -3,10 +3,6 @@
   "appName": "TUSoria",
   "webDir": "dist",
   "server": {
-    "url": "https://tu-soria.vercel.app",
-    "cleartext": true
-  },
-  "android": {
-    "allowMixedContent": true
+    "url": "https://tu-soria.vercel.app"
   }
 }
